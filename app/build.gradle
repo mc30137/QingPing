@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.qingping.clean'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.qingping.clean"
+        minSdk 26
+        targetSdk 34
+        versionCode 13
+        versionName "1.12"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// 刻意保持零第三方依赖：全部使用 Android 平台 API（SQLite / 原生控件 / 原生无障碍），
+// 这样 Gradle Sync 不需要解析任何 aar，侧载环境也能顺利编译。
+dependencies {
+}

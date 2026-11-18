@@ -1,0 +1,14 @@
+# Cursor Rules for QingPing
+
+You are assisting in developing QingPing (清屏), an Android accessibility-based ad skip service.
+This project is co-managed by multiple AI agents (Antigravity, WorkBuddy, Cursor, Claude Code).
+
+Always read and strictly adhere to `AGENTS.md` in the workspace root.
+
+Key directives:
+1. Strict Single Source of Truth: All architectural rules and 10 inviolable constraints are documented in `AGENTS.md`. Never violate them.
+2. Before finishing any edit, verify with:
+   - `py tools/verify_project.py` (Must pass all 106/106 checks)
+   - `.\gradlew assembleDebug --no-daemon --console=plain`
+3. Zero third-party dependencies. Never add `android.permission.INTERNET`.
+4. Keep git commits clear and atomic.

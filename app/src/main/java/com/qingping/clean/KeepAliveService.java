@@ -1,0 +1,168 @@
+package com.qingping.clean;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+
+/**
+ * 守护服务：常驻通知（前台服务）+ 每分钟巡检无障碍状态 + 摇一摇传感器监听。
+ * 注意：无障碍服务本身由系统绑定，Android 通常在开机后按用户已保存的设置自动重新绑定；
+ * 这里能做的是发现它被断开后提醒用户，而不是静默重新开启（系统不允许）。
+ */
+public class KeepAliveService extends Service implements SensorEventListener {
+    private static final String TAG = "QingPing";
+    private static final long TICK_MS = 60000;
+    private static final float SHAKE_THRESHOLD = 13.5f;  // 加速度合值，剧烈摇动
+    private static final float ROTATE_THRESHOLD = 2.0f;  // 陀螺仪角速度 rad/s，「转动手机」互动广告
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SensorManager sensorManager;
+    private boolean sensorRegistered;
+    private long lastShakeAt;
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                if (AccessibilityUtil.isEnabled(KeepAliveService.this)) {
+                    Notify.cancelAlert(KeepAliveService.this);
+                } else {
+                    Notify.warnDisabled(KeepAliveService.this);
+                }
+                Notify.refreshGuard(KeepAliveService.this);
+                syncSensor();
+            } catch (Throwable t) {
+                Log.w(TAG, "tick error", t);
+            }
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        Notify.ensureChannels(this);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        try {
+            // Android 8+ 要求 startForegroundService 后 5 秒内调用 startForeground
+            startForeground(Notify.ID_GUARD, Notify.guard(this));
+        } catch (Throwable t) {
+            // Android 12+ 后台启动前台服务被拒时优雅退出，避免崩溃
+            Log.e(TAG, "startForeground failed", t);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        handler.removeCallbacks(tick);
+        handler.post(tick);
+        syncSensor();
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacks(tick);
+        unregisterSensor();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 用户划掉最近任务时尽力重启；国产 ROM 可能拦截此闹钟，不保证成功
+        try {
+            Intent i = new Intent(this, BootReceiver.class).setAction(BootReceiver.ACTION_RESTART);
+            int flags = PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getBroadcast(this, 7, i, flags);
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.set(AlarmManager.ELAPSED_REALTIME,
+                        SystemClock.elapsedRealtime() + 1500, pi);
+            }
+        } catch (Throwable ignored) {
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void syncSensor() {
+        boolean want = Prefs.bool(this, Prefs.K_SHAKE, true);
+        if (want && !sensorRegistered) {
+            registerSensor();
+        } else if (!want && sensorRegistered) {
+            unregisterSensor();
+        }
+    }
+
+    private void registerSensor() {
+        if (sensorManager == null) {
+            return;
+        }
+        boolean ok = false;
+        try {
+            Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (acc != null) {
+                ok |= sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI);
+            }
+            // 「转动手机」类互动广告靠陀螺仪触发，加速度计几乎测不到缓慢旋转
+            Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (gyro != null) {
+                ok |= sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_UI);
+            }
+        } catch (Throwable ignored) {
+        }
+        sensorRegistered = ok;
+    }
+
+    private void unregisterSensor() {
+        if (sensorManager != null && sensorRegistered) {
+            try {
+                sensorManager.unregisterListener(this);
+            } catch (Throwable ignored) {
+            }
+        }
+        sensorRegistered = false;
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event == null || event.sensor == null || event.values == null
+                || event.values.length < 3) {
+            return;
+        }
+        float x = event.values[0];
+        float y = event.values[1];
+        float z = event.values[2];
+        double magnitude = Math.sqrt(x * x + y * y + z * z);
+        boolean motion = event.sensor.getType() == Sensor.TYPE_GYROSCOPE
+                ? magnitude > ROTATE_THRESHOLD
+                : magnitude > SHAKE_THRESHOLD;
+        long now = System.currentTimeMillis();
+        if (motion && now - lastShakeAt > 700) {
+            lastShakeAt = now;
+            // 无法屏蔽其他应用的传感器读取，只能在检测到摇动/转动后开一个严格拦截窗口
+            BlockEngine.shakeUntilMs = now + BlockEngine.SHAKE_WINDOW_MS;
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+}

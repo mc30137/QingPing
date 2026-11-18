@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:padding="12dp"
+        android:text="内置规则覆盖常见的「跳过」文字与控件 ID。「图片广告坐标」用 0–1000 千分比，仅对指定包名、且在全屏、控件树极简、无跳过文字的广告页才点击；默认已为百度网盘配置一条。「应用专属增强」填具体包名，只对该应用启用宽松识别与严格跳转拦截（启动后 5 分钟内主动跳转也会被返回），可长按删除。"
+        android:textColor="@color/sub"
+        android:textSize="12sp" />
+
+    <EditText
+        android:id="@+id/et_pkg"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
+        android:hint="应用包名，如 com.example.app（* 表示所有应用）"
+        android:inputType="text"
+        android:textSize="13sp" />
+
+    <Spinner
+        android:id="@+id/sp_type"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="4dp" />
+
+    <EditText
+        android:id="@+id/et_value"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:hint="关键字 / ID 片段 / 坐标 x,y"
+        android:inputType="text"
+        android:textSize="13sp" />
+
+    <EditText
+        android:id="@+id/et_delay"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:hint="开屏后延迟多少毫秒生效，填 0 表示立即"
+        android:inputType="number"
+        android:text="0"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_add"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn"
+            android:text="添加规则"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_reset"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_badge"
+            android:text="清空自定义规则"
+            android:textColor="@color/warn"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_rule_tip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="长按自定义规则可删除"
+        android:textColor="@color/sub"
+        android:textSize="12sp" />
+
+    <ListView
+        android:id="@+id/lv_rules"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1"
+        android:divider="@color/line"
+        android:dividerHeight="1dp" />
+</LinearLayout>

@@ -1,0 +1,4 @@
+// 顶层构建文件：只声明 Android Gradle Plugin，不引入任何业务依赖。
+plugins {
+    id 'com.android.application' version '8.1.4' apply false
+}

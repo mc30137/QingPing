@@ -1,0 +1,58 @@
+# ==========================================
+# Android & Gradle Build Artifacts
+# ==========================================
+.gradle/
+build/
+**/build/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# ==========================================
+# Local Machine Configurations
+# (Local SDK paths, Clash proxy, machine-specific)
+# ==========================================
+local.properties
+.bundle/
+
+# ==========================================
+# IDE & Editor Specific Files
+# ==========================================
+.idea/
+*.iml
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# ==========================================
+# Diagnostics, Test Outputs & Dumps
+# ==========================================
+captures/
+*.dump
+ui.xml
+*.log
+/tmp/
+
+# ==========================================
+# Python & Verification Tool Cache
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# ==========================================
+# Agent Temporary Caches (Keep memories tracked)
+# ==========================================
+.workbuddy/cache/
+.workbuddy/*.tmp
+
+# ==========================================
+# Whitelist explicitly required binaries
+# ==========================================
+!gradle/wrapper/gradle-wrapper.jar
