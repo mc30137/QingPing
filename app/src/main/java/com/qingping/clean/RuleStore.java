@@ -21,19 +21,19 @@ public final class RuleStore {
      */
     public static List<Rule> builtin() {
         List<Rule> list = new ArrayList<>();
-        // 完全匹配：跳过按钮的文字很短，以「跳过 / skip」开头或结尾，可带 1–2 位倒计时。
-        // 不能写成裸的「跳过|skip」——搜索建议里的「跳过开屏广告」、视频标题里的
-        // 英文单词都会被 find() 命中并误点。
+        // 完全匹配：跳过按钮文字，覆盖「跳过」「Skip 3」「4S | 跳过」「跳过 (5s)」「5s • 跳过」等常见倒计时形态。
+        // 用完全匹配与前后边界限定，防止搜索建议里的「跳过开屏广告」、正文标题中的英文单词被误点。
         list.add(new Rule(Rule.ANY, Rule.TYPE_TEXT,
-                "^(?:跳过|跳过广告|点击跳过|关闭广告|关闭该广告|skip|skip\\s*ad)"
-                        + "(?:\\s*\\(?\\d{1,2}\\)?\\s*s?|\\s*秒)?$"
-                        + "|^\\d{1,2}\\s*s?\\s*(?:跳过|skip)\\s*$", 0, true));
+                "^(?:(?:跳过|跳过广告|点击跳过|关闭广告|关闭该广告|skip|skip\\s*ad)[\\s|•·/-]*(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})?|(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})[\\s|•·/-]*(?:跳过|skip))$", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "splash_skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "tt_splash_skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "ad_skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "btn_skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "iv_close_ad", 0, true));
+        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "close_ad", 0, true));
+        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "ad_close", 0, true));
+        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "count_down", 0, true));
         return list;
     }
 

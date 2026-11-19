@@ -57,8 +57,12 @@ public final class BlockEngine {
     ));
 
     public static boolean isExcluded(String pkg) {
-        return pkg == null || pkg.isEmpty() || EXCLUDED.contains(pkg)
-                || "com.qingping.clean".equals(pkg);
+        if (pkg == null || pkg.isEmpty() || EXCLUDED.contains(pkg)
+                || "com.qingping.clean".equals(pkg)) {
+            return true;
+        }
+        String p = pkg.toLowerCase();
+        return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher");
     }
 
     /**

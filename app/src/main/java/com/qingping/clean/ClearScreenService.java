@@ -69,8 +69,7 @@ public class ClearScreenService extends AccessibilityService {
 
     /** 中部区域只允许这种「极短且完全匹配」的跳过按钮文字，防止搜索建议被误点。 */
     private static final Pattern STRONG_SKIP = Pattern.compile(
-            "^(?:跳过|跳过广告|点击跳过|skip)(?:\\s*\\(?\\d{1,2}\\)?\\s*s?|\\s*秒)?$"
-                    + "|^\\d{1,2}\\s*s?\\s*(?:跳过|skip)$",
+            "^(?:(?:跳过|跳过广告|点击跳过|关闭广告|关闭该广告|skip|skip\\s*ad)[\\s|•·/-]*(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})?|(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})[\\s|•·/-]*(?:跳过|skip))$",
             Pattern.CASE_INSENSITIVE);
 
     /** 开屏期主动扫描的时间表（相对进入窗口的毫秒数），前密后疏覆盖异步渲染 */
@@ -221,8 +220,12 @@ public class ClearScreenService extends AccessibilityService {
 
     /** 系统界面 / 桌面窗口不算「进入一个应用」，不能启动开屏轮询。 */
     private static boolean isSystemUi(String pkg) {
-        return pkg != null && (pkg.startsWith("com.android.systemui")
-                || pkg.startsWith("com.miui.") || pkg.contains("launcher"));
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        String p = pkg.toLowerCase();
+        return p.contains("systemui") || p.startsWith("miui.")
+                || p.startsWith("com.miui.") || p.contains("launcher");
     }
 
     /** 判定收敛在纯 Java 的 BlockEngine，便于单独编译推演与验证。 */
@@ -458,8 +461,9 @@ public class ClearScreenService extends AccessibilityService {
 
         CharSequence c = event.getClassName();
         String cls = c == null ? "" : c.toString();
-        // 只把 Toast / 系统浮层从「跨应用跳转判定」里排除
-        if (cls.startsWith("android.widget.") || cls.startsWith("android.view.")
+        // Toast / 瞬态系统浮层（如动态岛/胶囊插件）不参与「跨应用跳转判定」，不破坏 lastPkg 状态机
+        if (pkg.toLowerCase().contains("systemui")
+                || cls.startsWith("android.widget.") || cls.startsWith("android.view.")
                 || cls.contains("Toast")) {
             return false;
         }
@@ -612,8 +616,11 @@ public class ClearScreenService extends AccessibilityService {
         }
         Rect rootBounds = new Rect();
         root.getBoundsInScreen(rootBounds);
-        boolean fullScreen = rootBounds.width() >= screenW * 0.9f
-                && rootBounds.height() >= screenH * 0.9f;
+        int minScreen = Math.min(screenW, screenH);
+        int maxScreen = Math.max(screenW, screenH);
+        int minRoot = Math.min(rootBounds.width(), rootBounds.height());
+        int maxRoot = Math.max(rootBounds.width(), rootBounds.height());
+        boolean fullScreen = minRoot >= minScreen * 0.85f && maxRoot >= maxScreen * 0.85f;
         long t0 = System.currentTimeMillis();
         Log.d(TAG, "scan " + pkg + " rootPkg=" + rootPkg + " elapsed=" + (now - enter)
                 + " fullScreen=" + fullScreen);
@@ -924,13 +931,13 @@ public class ClearScreenService extends AccessibilityService {
     }
 
     private static boolean strongSkip(CharSequence s) {
-        return s != null && s.length() <= 8 && STRONG_SKIP.matcher(s).matches();
+        return s != null && s.length() <= 14 && STRONG_SKIP.matcher(s).matches();
     }
 
     private static boolean skipId(String idPart) {
         // count_down：B 站开屏广告的倒计时/跳过按钮 id（tv.danmaku.bili:id/count_down）
         return idPart.contains("skip") || idPart.contains("close_ad")
-                || idPart.contains("count_down");
+                || idPart.contains("ad_close") || idPart.contains("count_down");
     }
 
     private boolean clickNode(AccessibilityNodeInfo node) {
