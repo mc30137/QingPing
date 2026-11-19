@@ -3,33 +3,55 @@ package com.qingping.clean;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
 /**
  * 守护服务：常驻通知（前台服务）+ 每分钟巡检无障碍状态 + 摇一摇传感器监听。
- * 注意：无障碍服务本身由系统绑定，Android 通常在开机后按用户已保存的设置自动重新绑定；
- * 这里能做的是发现它被断开后提醒用户，而不是静默重新开启（系统不允许）。
+ * 遵循熄屏注销、亮屏按需恢复策略，确保熄屏零功耗。
  */
 public class KeepAliveService extends Service implements SensorEventListener {
     private static final String TAG = "QingPing";
     private static final long TICK_MS = 60000;
-    private static final float SHAKE_THRESHOLD = 13.5f;  // 加速度合值，剧烈摇动
-    private static final float ROTATE_THRESHOLD = 2.0f;  // 陀螺仪角速度 rad/s，「转动手机」互动广告
+    private static final float SHAKE_THRESHOLD = 12.0f;  // 加速度合值（更灵敏捕捉微动）
+    private static final float ROTATE_THRESHOLD = 1.2f;  // 陀螺仪角速度 rad/s，「转动手机」互动广告
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SensorManager sensorManager;
     private boolean sensorRegistered;
+    private boolean screenReceiverRegistered;
     private long lastShakeAt;
+
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) {
+                return;
+            }
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                Log.d(TAG, "screen off -> unregister sensor");
+                unregisterSensor();
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)
+                    || Intent.ACTION_USER_PRESENT.equals(action)) {
+                Log.d(TAG, "screen interactive -> sync sensor");
+                syncSensor();
+            }
+        }
+    };
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -54,6 +76,27 @@ public class KeepAliveService extends Service implements SensorEventListener {
         super.onCreate();
         Notify.ensureChannels(this);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        registerScreenReceiver();
+    }
+
+    private void registerScreenReceiver() {
+        if (screenReceiverRegistered) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenReceiver, filter);
+            }
+            screenReceiverRegistered = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "register screenReceiver failed", t);
+        }
     }
 
     @Override
@@ -77,6 +120,13 @@ public class KeepAliveService extends Service implements SensorEventListener {
     public void onDestroy() {
         handler.removeCallbacks(tick);
         unregisterSensor();
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver);
+            } catch (Throwable ignored) {
+            }
+            screenReceiverRegistered = false;
+        }
         super.onDestroy();
     }
 
@@ -104,9 +154,11 @@ public class KeepAliveService extends Service implements SensorEventListener {
 
     private void syncSensor() {
         boolean want = Prefs.bool(this, Prefs.K_SHAKE, true);
-        if (want && !sensorRegistered) {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        boolean screenOn = pm == null || pm.isInteractive();
+        if (want && screenOn && !sensorRegistered) {
             registerSensor();
-        } else if (!want && sensorRegistered) {
+        } else if ((!want || !screenOn) && sensorRegistered) {
             unregisterSensor();
         }
     }

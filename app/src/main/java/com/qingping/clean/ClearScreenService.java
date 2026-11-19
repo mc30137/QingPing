@@ -111,6 +111,9 @@ public class ClearScreenService extends AccessibilityService {
     private long rulesLoadedAt = 0;
     private String lastPkg;
     private long lastWindowAt;
+    private static volatile String lastBlockedPkg = null;
+    private static volatile long lastBlockedAt = 0;
+    private static volatile long lastRemnantBackAt = 0;
     private int screenW = 1080;
     private int screenH = 1920;
 
@@ -183,9 +186,11 @@ public class ClearScreenService extends AccessibilityService {
         final long now = System.currentTimeMillis();
         try {
             if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-                // 用户刚点过屏幕，后续窗口切换视为主动操作，不拦截。
+                // 用户主动点击：排除清屏自身手势派发的点击事件
                 // 点击事件偶尔不带包名，因此放在包名判空之前处理。
-                BlockEngine.lastUserClickMs = now;
+                if (now - BlockEngine.lastAutoClickMs >= BlockEngine.AUTO_CLICK_IGNORE_MS) {
+                    BlockEngine.lastUserClickMs = now;
+                }
                 return;
             }
             if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
@@ -296,7 +301,14 @@ public class ClearScreenService extends AccessibilityService {
             return;   // 权限授权弹窗出现时不刷新开屏窗口、不把轮询切到系统包
         }
         // 下拉通知栏 / 回到桌面时活跃窗口属于 SystemUI 或 Launcher，不是目标应用
-        if (isSystemUi(fg) || isSystemUi(lastPkg)) {
+        if (isSystemUi(fg)) {
+            return;
+        }
+        if (fg.equals(lastBlockedPkg) && now - lastBlockedAt < BlockEngine.BLOCK_COOLDOWN_MS) {
+            return;
+        }
+        if (lastPkg != null && isInSplashGuard(lastPkg, now) && BlockEngine.isSplashAdTarget(fg)) {
+            // 开屏期跨包跳向广告目标：留给 TYPE_WINDOW_STATE_CHANGED 统一拦截，这里不抢先为广告落地页启动轮询
             return;
         }
         Long lastEnter = windowEnter.get(fg);
@@ -439,24 +451,47 @@ public class ClearScreenService extends AccessibilityService {
         }
     };
 
+    /**
+     * 判断源应用是否仍处于开屏跳转防护期内（未超 7s 且未早停）
+     */
+    private boolean isInSplashGuard(String from, long now) {
+        if (from == null) {
+            return false;
+        }
+        Long enter = windowEnter.get(from);
+        if (enter == null) {
+            return false;
+        }
+        long elapsed = now - enter;
+        if (elapsed < 0 || elapsed > BlockEngine.SPLASH_JUMP_GUARD_MS) {
+            return false;
+        }
+        Long skipped = lastSkip.get(from);
+        // 已经成功跳过广告：只再保护 1.5 秒防点偏热区，之后早停避免主界面误拦
+        if (skipped != null && skipped >= enter && now - skipped > BlockEngine.POST_SKIP_GRACE_MS) {
+            return false;
+        }
+        return true;
+    }
+
     /** @return 是否执行了跳转拦截 */
     private boolean onWindowStateChanged(AccessibilityEvent event, String pkg, long now) {
-        String from = lastPkg;
-        boolean sameApp = from != null && from.equals(pkg);
-        boolean ime = isInputMethod(pkg) || isInputMethod(from);
+        // 如果这个包名是我们刚刚（1.5s 冷却期内）成功拦截的广告落地目标，
+        // 随后到达的该目标内部 Activity/DecorView 事件属于正在被退出的残余窗口（如欢迎页拉起主页），
+        // 必须将其弹回，绝不能将其更新为 lastPkg，更不能为其启动开屏轮询！
+        if (pkg.equals(lastBlockedPkg) && now - lastBlockedAt < BlockEngine.BLOCK_COOLDOWN_MS) {
+            if (now - lastRemnantBackAt > 150) {
+                lastRemnantBackAt = now;
+                boolean ok = performGlobalAction(GLOBAL_ACTION_BACK);
+                Log.d(TAG, "remnant window for blocked " + pkg + " BACK=" + ok);
+            }
+            return true;
+        }
 
-        // 只在「跨应用进入一个新应用」时启动开屏轮询。应用内切 Activity、
-        // 输入法弹出/收起都不算开屏：否则在 B 站搜索框打字时轮询被反复重启，
-        // 会把搜索建议里的「跳过开屏广告」、底部的「Skip 3」当成广告按钮点掉。
-        if (ime) {
+        // 输入法弹出/收起：直接停止轮询，绝不更新 lastPkg 状态机，避免切断真实应用的跨包链条
+        if (isInputMethod(pkg)) {
             stopSplashPoll();
-        } else if (!sameApp && !isSystemUi(pkg)
-                && !isAuthPrompt(pkg, event.getClassName())
-                && Prefs.bool(this, Prefs.K_SKIP, true)
-                && !BlockEngine.isExcluded(pkg)) {
-            windowEnter.put(pkg, now);
-            Log.d(TAG, "window enter " + pkg + " enter=" + now);
-            startSplashPoll(pkg, now);
+            return false;
         }
 
         CharSequence c = event.getClassName();
@@ -468,39 +503,71 @@ public class ClearScreenService extends AccessibilityService {
             return false;
         }
 
-        long gap = now - lastWindowAt;
+        String from = lastPkg;
+        boolean sameApp = from != null && from.equals(pkg);
+
+        // 跨应用跳转判定：必须在刷新 windowEnter、startSplashPoll 以及更新 lastPkg 之前执行！
+        if (!sameApp && from != null) {
+            long gap = now - lastWindowAt;
+            boolean inSplash = isInSplashGuard(from, now);
+            Long srcEnter = windowEnter.get(from);
+            // 只在「从专属应用跳出去」时严格拦截
+            boolean specialActive = isSpecial(from)
+                    && srcEnter != null && now - srcEnter < SPECIAL_WINDOW_MS;
+
+            BlockEngine.Decision d = BlockEngine.onWindowSwitch(from, pkg, gap, now,
+                    Prefs.bool(this, Prefs.K_JUMP, true),
+                    Prefs.bool(this, Prefs.K_STRICT, false),
+                    Prefs.bool(this, Prefs.K_SHAKE, true),
+                    specialActive,
+                    inSplash);
+            Log.d(TAG, "jump decision " + from + " -> " + pkg + " gap=" + gap
+                    + " inSplash=" + inSplash + " special=" + specialActive
+                    + " block=" + d.block + " reason=" + d.reason);
+
+            if (d.block) {
+                lastBlockedPkg = pkg;
+                lastBlockedAt = now;
+                testShot(from, "jump@" + now);
+                boolean backOk = performGlobalAction(GLOBAL_ACTION_BACK);
+                Log.d(TAG, "jump blocked " + from + " -> " + pkg + " BACK=" + backOk + " reason=" + d.reason);
+                if (!backOk) {
+                    // 窗口动画未结束时 performGlobalAction 可能瞬时返回 false，延时 150ms 兜底重试一次
+                    pollHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            boolean retryOk = performGlobalAction(GLOBAL_ACTION_BACK);
+                            Log.d(TAG, "retry performGlobalAction BACK -> " + retryOk);
+                        }
+                    }, 150);
+                }
+                // 拦截成功：停止刚才可能存在的开屏轮询，不更新 lastPkg，不给广告落地页启动轮询
+                stopSplashPoll();
+                // 统计记在「被广告打断的原应用」名下，而不是被打开的应用商店
+                StatsDb.get(this).record(from, StatsDb.TYPE_JUMP, "自动返回",
+                        pendingShot.remove(from));
+                BlockEngine.markJumpBlocked();
+                hint("已拦截跳转：" + AppLabel.name(this, pkg) + "（" + d.reason + "）");
+                Notify.refreshGuard(this);
+                return true;
+            }
+        }
+
+        // 未拦截跳转（包括同一个 App 内部切页面，或者从桌面正常打开一个 App）
         lastPkg = pkg;
         lastWindowAt = now;
 
-        if (from == null || from.equals(pkg)) {
-            return false;
+        // 只在「跨应用进入一个新应用」时启动开屏轮询。应用内切 Activity、输入法等都不算开屏：
+        // 否则在 B 站搜索框打字时轮询被反复重启，会把搜索建议里的「跳过开屏广告」点掉。
+        if (!sameApp && !isSystemUi(pkg)
+                && !isAuthPrompt(pkg, event.getClassName())
+                && Prefs.bool(this, Prefs.K_SKIP, true)
+                && !BlockEngine.isExcluded(pkg)) {
+            windowEnter.put(pkg, now);
+            Log.d(TAG, "window enter " + pkg + " enter=" + now);
+            startSplashPoll(pkg, now);
         }
-        Long srcEnter = windowEnter.get(from);
-        // 只在「从专属应用跳出去」时严格拦截。若目标是专属应用（用户从桌面或别处
-        // 正常打开它），绝不能当成广告跳转返回，否则一进 App 就被弹回桌面。
-        boolean specialActive = isSpecial(from)
-                && srcEnter != null && now - srcEnter < SPECIAL_WINDOW_MS;
-        BlockEngine.Decision d = BlockEngine.onWindowSwitch(from, pkg, gap, now,
-                Prefs.bool(this, Prefs.K_JUMP, true),
-                Prefs.bool(this, Prefs.K_STRICT, false),
-                Prefs.bool(this, Prefs.K_SHAKE, true),
-                specialActive);
-        Log.d(TAG, "jump decision " + from + " -> " + pkg + " gap=" + gap
-                + " special=" + specialActive + " block=" + d.block
-                + " reason=" + d.reason);
-        if (!d.block) {
-            return false;
-        }
-        testShot(from, "jump@" + now);
-        if (performGlobalAction(GLOBAL_ACTION_BACK)) {
-            // 统计记在「被广告打断的原应用」名下，而不是被打开的应用商店
-            StatsDb.get(this).record(from, StatsDb.TYPE_JUMP, "自动返回",
-                    pendingShot.remove(from));
-            BlockEngine.markJumpBlocked();
-            hint("已拦截跳转：" + AppLabel.name(this, pkg) + "（" + d.reason + "）");
-            Notify.refreshGuard(this);
-            return true;
-        }
+
         return false;
     }
 
@@ -970,6 +1037,9 @@ public class ClearScreenService extends AccessibilityService {
             GestureDescription.Builder builder = new GestureDescription.Builder();
             builder.addStroke(new GestureDescription.StrokeDescription(path, 0, 60));
             boolean ok = dispatchGesture(builder.build(), null, null);
+            if (ok) {
+                BlockEngine.lastAutoClickMs = System.currentTimeMillis();
+            }
             Log.d(TAG, "gesture " + x + "," + y + " -> " + ok);
             return ok;
         } catch (Throwable t) {

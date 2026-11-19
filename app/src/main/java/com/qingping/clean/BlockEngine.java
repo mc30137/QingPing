@@ -12,16 +12,22 @@ public final class BlockEngine {
     private BlockEngine() {
     }
 
-    public static final long JUMP_WINDOW_MS = 1200;       // 判定为「瞬时跳转」的时间窗
-    public static final long SPECIAL_JUMP_WINDOW_MS = 3500; // 专属增强应用：广告跳转常延迟 1–3 秒
-    public static final long USER_CLICK_GRACE_MS = 900;   // 刚发生过点击 = 视为用户主动操作
-    public static final long SHAKE_WINDOW_MS = 2500;      // 摇一摇后的加强窗口
-    public static final long BLOCK_COOLDOWN_MS = 1500;    // 连续 BACK 之间的冷却
+    public static final long JUMP_WINDOW_MS = 1200;         // 非开屏期瞬时跳转时间窗
+    public static final long SPECIAL_JUMP_WINDOW_MS = 3500; // 专属增强应用兼容窗口
+    public static final long SPLASH_JUMP_GUARD_MS = 7000;   // 开屏会话级跳转防护窗（覆盖 5s 广告+渲染延迟）
+    public static final long POST_SKIP_GRACE_MS = 1500;     // 跳过广告后短暂保留防点偏热区跳转
+    public static final long USER_CLICK_GRACE_MS = 1300;    // 用户主动点击宽限（兼容目标 App 冷启动）
+    public static final long AUTO_CLICK_IGNORE_MS = 400;    // 清屏自身手势触发的 CLICK 事件过滤窗
+    public static final long AUTO_CLICK_JUMP_MS = 1500;     // 清屏刚点跳过后立刻跨包 = 误触热区
+    public static final long SHAKE_WINDOW_MS = 2500;        // 摇一摇后的加强窗口
+    public static final long BLOCK_COOLDOWN_MS = 1500;      // 连续 BACK 之间的冷却
 
     /** 由前台服务的加速度传感器写入：摇动发生时刻 + 窗口时长 */
     public static volatile long shakeUntilMs = 0;
-    /** 由无障碍服务的 TYPE_VIEW_CLICKED 写入 */
+    /** 由无障碍服务的 TYPE_VIEW_CLICKED 写入（已排除自身手势点击） */
     public static volatile long lastUserClickMs = 0;
+    /** 由清屏 dispatchGesture 派发触摸成功时写入 */
+    public static volatile long lastAutoClickMs = 0;
     private static volatile long lastJumpBlockMs = 0;
 
     /** 系统界面 / 桌面 / 输入法 / 本应用：这些窗口切换不参与跳转判定 */
@@ -35,17 +41,14 @@ public final class BlockEngine {
             "com.sohu.inputmethod.sogou", "com.baidu.input", "com.iflytek.inputmethod",
             "com.tencent.qqpinyin", "com.android.packageinstaller",
             "com.miui.securitycenter", "com.huawei.systemmanager",
-            // 系统运行时权限授权对话框。它属于独立包，跨包切换时会被「专属严格拦截」
-            // 误判成广告跳转而执行 GLOBAL_ACTION_BACK，直接关掉用户要手动勾选的
-            // 「仅本次允许」弹窗。这里做第二层保险（第一层在 ClearScreenService 事件入口）。
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.miui.permcenter", "com.android.permissionsmodule",
             "com.samsung.android.permissioncontroller", "com.coloros.permcenter",
             "com.vivo.permissionmanager", "com.huawei.permissionmanager"
     ));
 
-    /** 开屏广告最常见的落地目标：各家应用商店与浏览器 */
-    private static final Set<String> JUMP_TARGETS = new HashSet<>(Arrays.asList(
+    /** 全时段强广告落地目标：各家应用商店、独立浏览器、各厂商快应用服务框架 */
+    private static final Set<String> ALWAYS_JUMP_TARGETS = new HashSet<>(Arrays.asList(
             "com.android.vending", "com.tencent.android.qqdownloader",
             "com.xiaomi.market", "com.huawei.appmarket", "com.hihonor.appmarket",
             "com.oppo.market", "com.heytap.market", "com.vivo.appstore", "com.bbk.appstore",
@@ -53,7 +56,22 @@ public final class BlockEngine {
             "com.android.browser", "com.tencent.mtt", "com.baidu.browser",
             "com.UCMobile", "com.UCMobile.intl", "com.quark.browser", "com.uc.browser",
             "com.qihoo.browser", "com.sogou.browser", "org.mozilla.firefox",
-            "com.android.chrome"
+            "com.android.chrome",
+            // 各厂商快应用服务框架
+            "com.miui.hybrid", "com.nearme.instant.platform", "com.heytap.instant.platform",
+            "com.huawei.fastapp", "com.hihonor.fastapp", "com.vivo.hybrid",
+            "com.bbk.hybrid", "com.oplus.instant"
+    ));
+
+    /** 开屏期高频商业落地目标：仅在开屏防护窗或摇一摇窗口内触发，不影响日常主动跳转 */
+    private static final Set<String> SPLASH_AD_TARGETS = new HashSet<>(Arrays.asList(
+            "com.taobao.taobao", "com.tmall.wireless", "com.taobao.idlefish",
+            "com.jingdong.app.mall", "com.xunmeng.pinduoduo",
+            "com.sankuai.meituan", "me.ele",
+            "com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite",
+            "com.smile.gifmaker", "com.kuaishou.nebula",
+            "com.xingin.xhs", "com.shizhuang.duapp",
+            "com.achievo.vipshop", "ctrip.android.view"
     ));
 
     public static boolean isExcluded(String pkg) {
@@ -65,13 +83,6 @@ public final class BlockEngine {
         return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher");
     }
 
-    /**
-     * 系统权限授权 / 确认对话框。用户必须亲自做选择（例如「仅本次允许获取位置」），
-     * 绝不能被自动返回或自动点击。放在纯 Java 类里便于单独编译推演。
-     * 各 ROM 包名不同：AOSP 用 com.android.permissioncontroller，小米用
-     * com.miui.permcenter / com.miui.securitycenter，其余厂商各有变体，
-     * 因此按包名片段 + 明确类名一起判定。
-     */
     public static boolean isAuthPrompt(String pkg, CharSequence className) {
         if (pkg == null) {
             return false;
@@ -93,16 +104,25 @@ public final class BlockEngine {
         return false;
     }
 
-    public static boolean isJumpTarget(String pkg) {
+    public static boolean isAlwaysJumpTarget(String pkg) {
         if (pkg == null) {
             return false;
         }
-        if (JUMP_TARGETS.contains(pkg)) {
+        if (ALWAYS_JUMP_TARGETS.contains(pkg)) {
             return true;
         }
         String p = pkg.toLowerCase();
         return p.contains("appmarket") || p.contains("appstore")
-                || p.endsWith(".market") || p.contains("downloader");
+                || p.endsWith(".market") || p.contains("downloader")
+                || p.contains("fastapp");
+    }
+
+    public static boolean isJumpTarget(String pkg) {
+        return isAlwaysJumpTarget(pkg);
+    }
+
+    public static boolean isSplashAdTarget(String pkg) {
+        return pkg != null && (isAlwaysJumpTarget(pkg) || SPLASH_AD_TARGETS.contains(pkg));
     }
 
     public static class Decision {
@@ -118,6 +138,13 @@ public final class BlockEngine {
     public static Decision onWindowSwitch(String from, String to, long gapMs, long now,
                                           boolean jumpEnabled, boolean strict,
                                           boolean shakeGuard, boolean special) {
+        return onWindowSwitch(from, to, gapMs, now, jumpEnabled, strict, shakeGuard, special, false);
+    }
+
+    public static Decision onWindowSwitch(String from, String to, long gapMs, long now,
+                                          boolean jumpEnabled, boolean strict,
+                                          boolean shakeGuard, boolean special,
+                                          boolean inSplashGuard) {
         if (!jumpEnabled) {
             return new Decision(false, "已关闭");
         }
@@ -130,23 +157,48 @@ public final class BlockEngine {
         if (now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
             return new Decision(false, "冷却中");
         }
-        if (gapMs < 0 || gapMs > (special ? SPECIAL_JUMP_WINDOW_MS : JUMP_WINDOW_MS)) {
-            return new Decision(false, "切换过慢");
+
+        // ① 刚刚由清屏自动点击跳过按钮后 1.5s 内跨包跳向广告目标 = 点偏热区，直接拦截
+        boolean recentAutoClick = now - lastAutoClickMs < AUTO_CLICK_JUMP_MS;
+        if (inSplashGuard && recentAutoClick && (isSplashAdTarget(to) || special)) {
+            return new Decision(true, "跳过误触热区");
         }
-        if (special) {
-            // 专属增强应用：互动广告（扭动 / 点击了解更多）会跳美团、京东等普通 App，
-            // 既不在「应用商店 / 浏览器」名单里，又会先产生 TYPE_VIEW_CLICKED 被当成
-            // 用户主动操作。限定白名单包名 + 使用窗口期后，直接按瞬时跨包切换拦下。
+
+        // ② 专属增强应用：开屏期或 3.5s 瞬时窗口内直接拦截
+        if (special && (inSplashGuard || (gapMs >= 0 && gapMs <= SPECIAL_JUMP_WINDOW_MS))) {
             return new Decision(true, "专属严格拦截");
         }
-        if (now - lastUserClickMs < USER_CLICK_GRACE_MS) {
+
+        boolean recentUserClick = now - lastUserClickMs < USER_CLICK_GRACE_MS;
+
+        // ③ 摇一摇窗口（不再被 gapMs<=1200 短路！）
+        if (shakeGuard && now < shakeUntilMs && !recentUserClick) {
+            return new Decision(true, "摇一摇窗口");
+        }
+
+        // ④ 开屏会话级拦截（核心：取代 gapMs<=1200，覆盖 2~6s 手持微动/摇一摇跳淘宝京东）
+        if (inSplashGuard) {
+            if (recentUserClick) {
+                return new Decision(false, "开屏期用户主动点击");
+            }
+            if (isSplashAdTarget(to)) {
+                return new Decision(true, "开屏期广告跳转");
+            }
+            if (strict) {
+                return new Decision(true, "开屏严格模式");
+            }
+            return new Decision(false, "开屏期非广告目标");
+        }
+
+        // ⑤ 日常非开屏期：沿用 1.2s 瞬时切换 + 强落地目标 / 严格模式
+        if (gapMs < 0 || gapMs > JUMP_WINDOW_MS) {
+            return new Decision(false, "切换过慢");
+        }
+        if (recentUserClick) {
             return new Decision(false, "用户主动点击");
         }
-        if (isJumpTarget(to)) {
+        if (isAlwaysJumpTarget(to)) {
             return new Decision(true, "广告落地页");
-        }
-        if (shakeGuard && now < shakeUntilMs) {
-            return new Decision(true, "摇一摇窗口");
         }
         if (strict) {
             return new Decision(true, "严格模式");
