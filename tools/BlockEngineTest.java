@@ -85,6 +85,24 @@ public class BlockEngineTest {
         assertEquals("用例6: 微信支付完成返回淘宝绝不拦截", false, d6.block);
         assertEquals("用例6原因", "支付或社交应用", d6.reason);
 
+        // 用例 6b: 第三方银行 App 支付完成返回原购物应用 (isCallerReturn=true) -> 放行
+        resetState();
+        BlockEngine.Decision d6b = BlockEngine.onWindowSwitch(
+                "com.icbc", "com.taobao.taobao", 2500, now,
+                true, false, true, false, true, true
+        );
+        assertEquals("用例6b: 银行App支付完成返回原应用放行", false, d6b.block);
+        assertEquals("用例6b原因", "返回原应用", d6b.reason);
+
+        // 用例 6c: 专属增强应用(运动世界校园)开屏广告跳支付宝活动页(非支付回跳) -> 仍拦截
+        resetState();
+        BlockEngine.Decision d6c = BlockEngine.onWindowSwitch(
+                "com.zjwh.android_wh_physicalfitness", "com.eg.android.AlipayGphone", 2800, now,
+                true, false, true, true, true, false
+        );
+        assertEquals("用例6c: 运动世界校园开屏广告跳支付宝活动页仍拦截", true, d6c.block);
+        assertEquals("用例6c原因", "专属严格拦截", d6c.reason);
+
         // 用例 7: 防误伤 4 - 谷歌服务弹窗（GMS / Play 商店 / 谷歌搜索）弹出与返回 -> 放行
         resetState();
         BlockEngine.shakeUntilMs = now + 2000;

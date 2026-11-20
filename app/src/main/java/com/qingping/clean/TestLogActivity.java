@@ -99,8 +99,13 @@ public class TestLogActivity extends Activity {
                 .setTitle(fmt.format(new Date(log.atMs)) + " · "
                         + AppLabel.name(this, log.pkg))
                 .setView(iv)
-                .setPositiveButton("关闭", (d, w) -> bmp.recycle())
-                .setOnDismissListener(d -> bmp.recycle())
+                .setPositiveButton("关闭", null)
+                .setOnDismissListener(d -> {
+                    iv.setImageDrawable(null);
+                    if (!bmp.isRecycled()) {
+                        bmp.recycle();
+                    }
+                })
                 .show();
     }
 

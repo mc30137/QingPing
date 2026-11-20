@@ -255,8 +255,18 @@ public final class StatsDb extends SQLiteOpenHelper {
     }
 
     public synchronized void clear() {
-        SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("DELETE FROM stats");
-        db.execSQL("DELETE FROM events");
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                db.execSQL("DELETE FROM stats");
+                db.execSQL("DELETE FROM events");
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "clear failed", e);
+        }
     }
 }

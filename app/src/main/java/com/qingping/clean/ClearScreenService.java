@@ -164,6 +164,7 @@ public class ClearScreenService extends AccessibilityService {
     public void onDestroy() {
         sConnected = false;
         stopSplashPoll();
+        pollHandler.removeCallbacksAndMessages(null);
         unlockHandler.removeCallbacksAndMessages(null);
         if (screenReceiverRegistered) {
             try {
@@ -218,7 +219,7 @@ public class ClearScreenService extends AccessibilityService {
                 }
             }
             if (Prefs.bool(this, Prefs.K_SKIP, true)
-                    && !"com.tencent.mm".equals(pkg)
+                    && !BlockEngine.isNoSplashPkg(pkg)
                     && !BlockEngine.isExcluded(pkg)) {
                 maybeSkip(pkg, now);
             }
@@ -301,8 +302,9 @@ public class ClearScreenService extends AccessibilityService {
         }
         String fg = rp.toString();
         if (fg.isEmpty() || "null".equals(fg) || isInputMethod(fg) || isInputMethod(lastPkg)
-                || isAuthPrompt(fg, null)) {
-            return;   // 权限授权弹窗出现时不刷新开屏窗口、不把轮询切到系统包
+                || isAuthPrompt(fg, null) || BlockEngine.isExcluded(fg)
+                || BlockEngine.isNoSplashPkg(fg)) {
+            return;   // 权限授权弹窗、系统服务或无开屏应用出现时不刷新开屏窗口
         }
         // 下拉通知栏 / 回到桌面时活跃窗口属于 SystemUI 或 Launcher，不是目标应用
         if (isSystemUi(fg)) {
@@ -314,6 +316,10 @@ public class ClearScreenService extends AccessibilityService {
         if (lastPkg != null && isInSplashGuard(lastPkg, now) && BlockEngine.isSplashAdTarget(fg)) {
             // 开屏期跨包跳向广告目标：留给 TYPE_WINDOW_STATE_CHANGED 统一拦截，这里不抢先为广告落地页启动轮询
             return;
+        }
+        if (prevPkg != null && prevPkg.equals(fg) && now - prevPkgSwitchAt < 180_000
+                && (BlockEngine.isPaymentOrSocialPkg(lastPkg) || BlockEngine.isExcluded(lastPkg))) {
+            return;   // 从微信支付/支付宝/系统服务弹窗返回原商户应用，不算重新冷启动
         }
         Long lastEnter = windowEnter.get(fg);
         if (lastEnter != null && now - lastEnter < 1500) {
@@ -330,7 +336,7 @@ public class ClearScreenService extends AccessibilityService {
         windowEnter.put(fg, now);
         Log.d(TAG, "windows changed -> reenter " + fg
                 + " appChanged=" + appChanged + " idle=" + idle);
-        if (Prefs.bool(this, Prefs.K_SKIP, true) && !BlockEngine.isExcluded(fg)) {
+        if (Prefs.bool(this, Prefs.K_SKIP, true)) {
             startSplashPoll(fg, now);
         }
     }
@@ -434,7 +440,8 @@ public class ClearScreenService extends AccessibilityService {
                 root.recycle();
             }
             if (fg == null || fg.isEmpty() || isSystemUi(fg) || isInputMethod(fg)
-                    || isAuthPrompt(fg, null) || BlockEngine.isExcluded(fg)) {
+                    || isAuthPrompt(fg, null) || BlockEngine.isExcluded(fg)
+                    || BlockEngine.isNoSplashPkg(fg)) {
                 Log.d(TAG, "unlock probe skip fg=" + fg);
                 return;
             }
@@ -484,10 +491,22 @@ public class ClearScreenService extends AccessibilityService {
         // 随后到达的该目标内部 Activity/DecorView 事件属于正在被退出的残余窗口（如欢迎页拉起主页），
         // 必须将其弹回，绝不能将其更新为 lastPkg，更不能为其启动开屏轮询！
         if (pkg.equals(lastBlockedPkg) && now - lastBlockedAt < BlockEngine.BLOCK_COOLDOWN_MS) {
-            if (now - lastRemnantBackAt > 150) {
-                lastRemnantBackAt = now;
-                boolean ok = performGlobalAction(GLOBAL_ACTION_BACK);
-                Log.d(TAG, "remnant window for blocked " + pkg + " BACK=" + ok);
+            if (now - lastRemnantBackAt > 220) {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                String activePkg = null;
+                if (root != null) {
+                    try {
+                        CharSequence rp = root.getPackageName();
+                        activePkg = rp == null ? null : rp.toString();
+                    } finally {
+                        root.recycle();
+                    }
+                }
+                if (activePkg == null || pkg.equals(activePkg)) {
+                    lastRemnantBackAt = now;
+                    boolean ok = performGlobalAction(GLOBAL_ACTION_BACK);
+                    Log.d(TAG, "remnant window for blocked " + pkg + " BACK=" + ok);
+                }
             }
             return true;
         }
@@ -537,16 +556,30 @@ public class ClearScreenService extends AccessibilityService {
             if (d.block) {
                 lastBlockedPkg = pkg;
                 lastBlockedAt = now;
+                lastRemnantBackAt = now;
                 testShot(from, "jump@" + now);
                 boolean backOk = performGlobalAction(GLOBAL_ACTION_BACK);
                 Log.d(TAG, "jump blocked " + from + " -> " + pkg + " BACK=" + backOk + " reason=" + d.reason);
                 if (!backOk) {
-                    // 窗口动画未结束时 performGlobalAction 可能瞬时返回 false，延时 150ms 兜底重试一次
+                    // 窗口动画未结束时 performGlobalAction 可能瞬时返回 false，延时 150ms 校验当前活跃窗口后兜底重试一次
+                    final String blockedTarget = pkg;
                     pollHandler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            boolean retryOk = performGlobalAction(GLOBAL_ACTION_BACK);
-                            Log.d(TAG, "retry performGlobalAction BACK -> " + retryOk);
+                            AccessibilityNodeInfo root = getRootInActiveWindow();
+                            String activePkg = null;
+                            if (root != null) {
+                                try {
+                                    CharSequence rp = root.getPackageName();
+                                    activePkg = rp == null ? null : rp.toString();
+                                } finally {
+                                    root.recycle();
+                                }
+                            }
+                            if (activePkg == null || blockedTarget.equals(activePkg)) {
+                                boolean retryOk = performGlobalAction(GLOBAL_ACTION_BACK);
+                                Log.d(TAG, "retry performGlobalAction BACK -> " + retryOk);
+                            }
                         }
                     }, 150);
                 }
@@ -562,6 +595,11 @@ public class ClearScreenService extends AccessibilityService {
             }
         }
 
+        // 已经正常切到合法窗口（或已成功弹回原应用），清理残余拦截标记
+        if (lastBlockedPkg != null && !pkg.equals(lastBlockedPkg) && !isSystemUi(pkg)) {
+            lastBlockedPkg = null;
+        }
+
         // 未拦截跳转（包括同一个 App 内部切页面，或者从桌面正常打开一个 App）
         if (!sameApp && from != null && !isSystemUi(from) && !BlockEngine.isExcluded(from)) {
             prevPkg = from;
@@ -574,7 +612,7 @@ public class ClearScreenService extends AccessibilityService {
         boolean returnFromPayOrAuth = callerReturn
                 && (paymentWindow || BlockEngine.isPaymentOrSocialPkg(from) || BlockEngine.isExcluded(from));
         if (!sameApp && !returnFromPayOrAuth && !paymentWindow
-                && !"com.tencent.mm".equals(pkg)
+                && !BlockEngine.isNoSplashPkg(pkg)
                 && !isSystemUi(pkg)
                 && !isAuthPrompt(pkg, event.getClassName())
                 && Prefs.bool(this, Prefs.K_SKIP, true)
@@ -659,6 +697,9 @@ public class ClearScreenService extends AccessibilityService {
      * 只有快速路径没命中时才走一遍（不是两遍）树遍历兜底，覆盖自定义正则与控件 ID 规则。
      */
     private void maybeSkip(String pkg, long now) {
+        if (BlockEngine.isNoSplashPkg(pkg) || BlockEngine.isExcluded(pkg)) {
+            return;
+        }
         // 轮询期间正常扫描。轮询结束后，只要仍在本次「进入应用」的窗口期内，
         // 内容变化事件也允许再扫 —— 后台切回的热启动广告常比冷启动晚出现几秒。
         if (polling && !pkg.equals(pollPkg)) {

@@ -95,12 +95,13 @@ public class StatsActivity extends Activity {
                     new OutputStreamWriter(new FileOutputStream(out, false), "UTF-8"));
             try {
                 w.write(0xFEFF);   // BOM，方便 Excel 正确识别中文
-                w.write("时间,应用,包名,类型\n");
+                w.write("时间,应用,包名,类型,方式\n");
                 for (StatsDb.Event e : StatsDb.get(this).allEvents()) {
                     w.write(csv(csvFmt.format(new Date(e.atMs))) + ","
                             + csv(AppLabel.name(this, e.pkg)) + ","
                             + csv(e.pkg) + ","
-                            + csv(e.type == StatsDb.TYPE_JUMP ? "拦截跳转" : "跳过开屏") + "\n");
+                            + csv(e.type == StatsDb.TYPE_JUMP ? "拦截跳转" : "跳过开屏") + ","
+                            + csv(e.how == null ? "" : e.how) + "\n");
                 }
             } finally {
                 w.close();

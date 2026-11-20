@@ -71,7 +71,7 @@ public final class BlockEngine {
 
     /**
      * 支付与社交授权核心应用：
-     * 1) 任何购物/业务应用跳向它们（如淘宝跳微信支付、支付宝收银台、云闪付、QQ/微信登录）绝不拦截；
+     * 1) 普通/购物应用跳向它们（如淘宝跳微信支付、支付宝收银台、云闪付、QQ/微信登录）绝不拦截；
      * 2) 从它们跳回商户应用（如微信支付完成自动返回淘宝/美团）或聊天内点链接，绝不按广告跳转拦截。
      */
     private static final Set<String> PAYMENT_AND_SOCIAL_PKGS = new HashSet<>(Arrays.asList(
@@ -121,6 +121,11 @@ public final class BlockEngine {
                 || p.contains("permissioncontroller") || p.contains("credentialmanager")
                 || p.contains("intentresolver") || p.contains("healthconnect")
                 || p.contains("incallui") || p.contains("packageinstaller");
+    }
+
+    /** 无开屏广告的常驻沟通/支付工具（如微信），跳过开屏扫描以避免小程序/聊天文字误触 */
+    public static boolean isNoSplashPkg(String pkg) {
+        return "com.tencent.mm".equals(pkg);
     }
 
     public static boolean isPaymentOrSocialPkg(String pkg) {
@@ -235,11 +240,11 @@ public final class BlockEngine {
         if (isExcluded(from) || isExcluded(to)) {
             return new Decision(false, "系统窗口");
         }
-        if (isPaymentOrSocialPkg(from) || isPaymentOrSocialPkg(to)) {
-            return new Decision(false, "支付或社交应用");
-        }
         if (isCallerReturn) {
             return new Decision(false, "返回原应用");
+        }
+        if (isPaymentOrSocialPkg(from) || (!special && isPaymentOrSocialPkg(to))) {
+            return new Decision(false, "支付或社交应用");
         }
         if (now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
             return new Decision(false, "冷却中");
