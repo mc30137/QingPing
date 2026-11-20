@@ -2,54 +2,90 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:paddingStart="18dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="28dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="清屏"
-            android:textColor="@color/primary"
-            android:textSize="30sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="开屏广告自动跳过 · 误触跳转自动返回"
-            android:textColor="@color/sub"
-            android:textSize="13sp" />
-
-        <!-- 服务状态 -->
+        <!-- 顶部品牌标题区 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="16dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.02"
+                    android:text="清屏"
+                    android:textColor="@color/primary"
+                    android:textSize="30sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="开屏广告自动跳过 · 误触跳转自动返回"
+                    android:textColor="@color/sub"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="服务状态"
+                android:background="@drawable/bg_badge"
+                android:paddingStart="10dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="5dp"
+                android:text="本地零联网"
+                android:textColor="@color/primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 服务状态卡片 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.04"
+                android:text="无障碍守护状态"
                 android:textColor="@color/sub"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tv_service"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:text="未开启"
                 android:textColor="@color/warn"
-                android:textSize="23sp"
+                android:textSize="24sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -57,6 +93,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:lineSpacingMultiplier="1.25"
                 android:text="请开启无障碍服务"
                 android:textColor="@color/sub"
                 android:textSize="13sp" />
@@ -64,78 +101,92 @@
             <Button
                 android:id="@+id/btn_access"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:layout_marginTop="14dp"
+                android:layout_height="48dp"
+                android:layout_marginTop="16dp"
                 android:background="@drawable/bg_btn"
+                android:stateListAnimator="@null"
                 android:text="① 开启无障碍服务（必须）"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btn_battery"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_marginEnd="5dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_badge"
+                    android:stateListAnimator="@null"
                     android:text="② 忽略电池优化"
                     android:textColor="@color/primary"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btn_autostart"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="5dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_badge"
+                    android:stateListAnimator="@null"
                     android:text="③ 允许自启动"
                     android:textColor="@color/primary"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="④ 在最近任务里把「清屏」下拉锁定；部分国产 ROM 还需把电池策略设为「无限制」。"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_input"
+                android:lineSpacingMultiplier="1.2"
+                android:padding="10dp"
+                android:text="④ 保活建议：在系统最近任务里把「清屏」下拉锁定；部分国产 ROM 需在应用电池设置里选为「无限制」。"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 统计概览 -->
+        <!-- 统计概览卡片 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="18dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="拦截概览"
+                android:text="拦截数据概览"
                 android:textColor="@color/text"
-                android:textSize="15sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_input"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingTop="14dp"
+                android:paddingBottom="14dp">
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:gravity="center"
                     android:orientation="vertical">
 
                     <TextView
@@ -150,15 +201,22 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="累计跳过"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
 
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="32dp"
+                    android:background="@color/line" />
+
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:gravity="center"
                     android:orientation="vertical">
 
                     <TextView
@@ -173,15 +231,22 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="今日拦截"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
 
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="32dp"
+                    android:background="@color/line" />
+
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:gravity="center"
                     android:orientation="vertical">
 
                     <TextView
@@ -196,6 +261,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="拦截跳转"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
@@ -206,117 +272,167 @@
                 android:id="@+id/btn_stats"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="14dp"
                 android:background="@drawable/bg_badge"
-                android:text="查看按 APP 统计"
+                android:stateListAnimator="@null"
+                android:text="查看按 APP 统计与明细"
                 android:textColor="@color/primary"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 功能开关 -->
+        <!-- 核心拦截设置卡片 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="14dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:paddingStart="16dp"
-            android:paddingTop="12dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="18dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="16dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="拦截设置"
+                android:layout_marginBottom="4dp"
+                android:text="核心拦截策略"
                 android:textColor="@color/text"
-                android:textSize="15sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <Switch
                 android:id="@+id/sw_skip"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="50dp"
                 android:text="开屏广告自动跳过"
+                android:textColor="@color/text"
                 android:textSize="14sp" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/line" />
 
             <Switch
                 android:id="@+id/sw_jump"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="50dp"
                 android:text="误触跳转自动返回"
+                android:textColor="@color/text"
                 android:textSize="14sp" />
 
-            <Switch
-                android:id="@+id/sw_strict"
+            <View
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:text="严格模式（任何瞬时跨应用跳转都拦截）"
-                android:textSize="13sp" />
+                android:layout_height="1dp"
+                android:background="@color/line" />
 
             <Switch
                 android:id="@+id/sw_shake"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:text="摇一摇后加强跳转拦截"
+                android:layout_height="50dp"
+                android:text="摇一摇 / 扭一扭加强跳转拦截"
+                android:textColor="@color/text"
                 android:textSize="14sp" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/line" />
+
+            <Switch
+                android:id="@+id/sw_strict"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="严格模式（拦截任何瞬时跨应用跳转）"
+                android:textColor="@color/text"
+                android:textSize="14sp" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/line" />
 
             <Switch
                 android:id="@+id/sw_hint"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:text="拦截成功时弹出提示"
+                android:layout_height="50dp"
+                android:text="拦截成功时弹出 Toast 提示"
+                android:textColor="@color/text"
                 android:textSize="14sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="诊断"
-                android:textColor="@color/sub"
-                android:textSize="12sp" />
-
-            <Switch
-                android:id="@+id/sw_test"
-                android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:text="测试模式（拦截前自动截屏）"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btn_test_log"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:background="@drawable/bg_badge"
-                android:text="查看测试日志 / 截图"
-                android:textColor="@color/primary"
-                android:textSize="14sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="测试模式只在拦截发生前截屏，图片仅保存在本机应用私有目录，可在测试日志里查看或删除；关闭开关后不再截屏。"
-                android:textColor="@color/sub"
-                android:textSize="12sp" />
 
             <Button
                 android:id="@+id/btn_rules"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_badge"
-                android:text="管理拦截规则"
+                android:stateListAnimator="@null"
+                android:text="管理自定义与专属增强规则"
                 android:textColor="@color/primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 诊断与测试模式卡片 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="诊断与截屏取证"
+                android:textColor="@color/text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/sw_test"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="2dp"
+                android:text="测试模式（拦截前自动截取广告画面）"
+                android:textColor="@color/text"
                 android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingMultiplier="1.2"
+                android:text="测试模式仅在拦截发生瞬间截屏，图片保存在本机私有目录，可用于排查漏拦或误触；关闭后零开销。"
+                android:textColor="@color/sub"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btn_test_log"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_badge"
+                android:stateListAnimator="@null"
+                android:text="查看测试日志与拦截截图"
+                android:textColor="@color/primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:layout_marginBottom="16dp"
-            android:text="隐私说明：清屏不申请联网权限，不上传任何数据。无障碍服务只读取当前窗口的控件文本与 ID，用于匹配「跳过」按钮；统计与规则仅保存在本机数据库。请仅从可信来源安装本应用。"
+            android:layout_marginTop="16dp"
+            android:lineSpacingMultiplier="1.25"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="隐私承诺：清屏不申请 INTERNET 联网权限，不上传任何数据。无障碍服务仅在开屏窗口期读取控件文本与 ID 用于本机匹配，统计与规则全部留在本地 SQLite 数据库。"
             android:textColor="@color/sub"
             android:textSize="12sp" />
     </LinearLayout>
