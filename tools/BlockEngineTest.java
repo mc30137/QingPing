@@ -40,7 +40,7 @@ public class BlockEngineTest {
         // 用例 2: 运动世界校园开屏期 gap=4311 专属增强 -> 拦截
         resetState();
         BlockEngine.Decision d2 = BlockEngine.onWindowSwitch(
-                "com.yundong.another", "com.taobao.taobao", 4311, now,
+                "com.zjwh.android_wh_physicalfitness", "com.taobao.taobao", 4311, now,
                 true, false, true, true, true
         );
         assertEquals("用例2: 运动世界校园专属开屏期(gap=4311)拦截", true, d2.block);
@@ -59,38 +59,72 @@ public class BlockEngineTest {
         // 用例 4: 防误伤 1 - 开屏期全面屏横滑切 B 站 (非广告目标) -> 放行
         resetState();
         BlockEngine.Decision d4 = BlockEngine.onWindowSwitch(
-                "com.tencent.mm", "tv.danmaku.bili", 1500, now,
+                "com.youdao.dict", "tv.danmaku.bili", 1500, now,
                 true, false, true, false, true
         );
         assertEquals("用例4: 开屏期切非广告应用放行", false, d4.block);
         assertEquals("用例4原因", "开屏期非广告目标", d4.reason);
 
-        // 用例 5: 防误伤 2 - 日常非开屏期用户在微信内跳淘宝 (无点击, 正常意图) -> 放行
+        // 用例 5: 防误伤 2 - 淘宝/拼多多/美团跳转微信支付（即使处于摇一摇窗口+无点击+开屏期） -> 放行
         resetState();
+        BlockEngine.shakeUntilMs = now + 2000;
         BlockEngine.Decision d5 = BlockEngine.onWindowSwitch(
-                "com.tencent.mm", "com.taobao.taobao", 1500, now,
-                true, false, true, false, false
+                "com.taobao.taobao", "com.tencent.mm", 2100, now,
+                true, true, true, false, true
         );
-        assertEquals("用例5: 日常非开屏期跳淘宝不拦截", false, d5.block);
-        assertEquals("用例5原因", "切换过慢", d5.reason);
+        assertEquals("用例5: 淘宝拉起微信支付窗口绝不拦截", false, d5.block);
+        assertEquals("用例5原因", "支付或社交应用", d5.reason);
 
-        // 用例 6: 开屏期用户主动点击微信登录 (recentUserClick) -> 放行
+        // 用例 6: 防误伤 3 - 微信支付完成自动跳回淘宝（即使处于摇一摇窗口+指纹无点击+7s内） -> 放行
         resetState();
-        BlockEngine.lastUserClickMs = now - 500;
+        BlockEngine.shakeUntilMs = now + 2000;
         BlockEngine.Decision d6 = BlockEngine.onWindowSwitch(
-                "com.example.app", "com.tencent.mm", 800, now,
+                "com.tencent.mm", "com.taobao.taobao", 3200, now,
                 true, false, true, false, true
         );
-        assertEquals("用例6: 开屏期用户主动点击放行", false, d6.block);
-        assertEquals("用例6原因", "开屏期用户主动点击", d6.reason);
+        assertEquals("用例6: 微信支付完成返回淘宝绝不拦截", false, d6.block);
+        assertEquals("用例6原因", "支付或社交应用", d6.reason);
 
-        // 用例 7: 权限弹窗判定
+        // 用例 7: 防误伤 4 - 谷歌服务弹窗（GMS / Play 商店 / 谷歌搜索）弹出与返回 -> 放行
+        resetState();
+        BlockEngine.shakeUntilMs = now + 2000;
+        BlockEngine.Decision d7a = BlockEngine.onWindowSwitch(
+                "com.openai.chatgpt", "com.google.android.gms", 500, now,
+                true, true, true, true, true
+        );
+        BlockEngine.Decision d7b = BlockEngine.onWindowSwitch(
+                "com.google.android.gms", "com.openai.chatgpt", 800, now,
+                true, true, true, true, true
+        );
+        BlockEngine.Decision d7c = BlockEngine.onWindowSwitch(
+                "com.openai.chatgpt", "com.android.vending", 400, now,
+                true, false, true, false, true
+        );
+        BlockEngine.Decision d7d = BlockEngine.onWindowSwitch(
+                "com.google.android.googlequicksearchbox", "com.android.chrome", 600, now,
+                true, false, true, false, true
+        );
+        assertEquals("用例7a: 应用弹出 Google Play 服务窗口放行", false, d7a.block);
+        assertEquals("用例7b: Google Play 服务返回原应用放行", false, d7b.block);
+        assertEquals("用例7c: Google Play 商店内购/校验窗口放行", false, d7c.block);
+        assertEquals("用例7d: 谷歌搜索打开浏览器放行", false, d7d.block);
+
+        // 用例 8: 防误伤 5 - 摇一摇窗口下切非广告应用（如从知乎横滑切 B 站） -> 放行
+        resetState();
+        BlockEngine.shakeUntilMs = now + 2000;
+        BlockEngine.Decision d8 = BlockEngine.onWindowSwitch(
+                "com.zhihu.android", "tv.danmaku.bili", 2000, now,
+                true, false, true, false, false
+        );
+        assertEquals("用例8: 摇一摇窗口下切非广告应用放行", false, d8.block);
+
+        // 用例 9: 权限与谷歌授权弹窗识别
         boolean auth1 = BlockEngine.isAuthPrompt("com.android.permissioncontroller", "GrantPermissionsActivity");
-        boolean auth2 = BlockEngine.isAuthPrompt("com.miui.securitycenter", null);
+        boolean auth2 = BlockEngine.isAuthPrompt("com.google.android.gms", "SignInHubActivity");
         boolean auth3 = BlockEngine.isAuthPrompt("com.baidu.netdisk", "MainActivity");
-        assertEquals("用例7a: 系统权限弹窗识别", true, auth1);
-        assertEquals("用例7b: MIUI安全中心授权弹窗识别", true, auth2);
-        assertEquals("用例7c: 普通应用界面不识别为授权弹窗", false, auth3);
+        assertEquals("用例9a: 系统权限弹窗识别", true, auth1);
+        assertEquals("用例9b: 谷歌服务授权弹窗识别", true, auth2);
+        assertEquals("用例9c: 普通应用界面不识别为授权弹窗", false, auth3);
 
         System.out.println("\n测试结果: " + passed + " 通过, " + failed + " 失败");
         if (failed > 0) {

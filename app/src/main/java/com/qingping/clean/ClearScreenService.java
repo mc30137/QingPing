@@ -111,6 +111,8 @@ public class ClearScreenService extends AccessibilityService {
     private long rulesLoadedAt = 0;
     private String lastPkg;
     private long lastWindowAt;
+    private String prevPkg;
+    private long prevPkgSwitchAt;
     private static volatile String lastBlockedPkg = null;
     private static volatile long lastBlockedAt = 0;
     private static volatile long lastRemnantBackAt = 0;
@@ -215,7 +217,9 @@ public class ClearScreenService extends AccessibilityService {
                     return;   // 刚执行了返回，别再对广告落地页做跳过扫描
                 }
             }
-            if (Prefs.bool(this, Prefs.K_SKIP, true) && !BlockEngine.isExcluded(pkg)) {
+            if (Prefs.bool(this, Prefs.K_SKIP, true)
+                    && !"com.tencent.mm".equals(pkg)
+                    && !BlockEngine.isExcluded(pkg)) {
                 maybeSkip(pkg, now);
             }
         } catch (Throwable t) {
@@ -317,8 +321,8 @@ public class ClearScreenService extends AccessibilityService {
         }
         boolean appChanged = lastPkg != null && !lastPkg.equals(fg);
         long idle = now - lastWindowAt;
-        if (!appChanged && idle < 15000) {
-            return;   // 应用内普通窗口变化（搜索框、输入法、弹窗）不算重新进入
+        if (!appChanged) {
+            return;   // 应用内普通窗口变化（如收银台底部弹窗、搜索框、对话框）绝不算重新进入应用
         }
         // 只刷新开屏窗口，绝不改 lastPkg / lastWindowAt：这两个字段属于跨包跳转
         // 判定的状态机。若在这里抢先更新，随后到达的 WINDOW_STATE_CHANGED 会把
@@ -505,6 +509,9 @@ public class ClearScreenService extends AccessibilityService {
 
         String from = lastPkg;
         boolean sameApp = from != null && from.equals(pkg);
+        boolean paymentWindow = BlockEngine.isPaymentOrAuthWindow(pkg, c);
+        boolean callerReturn = (!sameApp && prevPkg != null && prevPkg.equals(pkg)
+                && now - prevPkgSwitchAt < 180_000) || paymentWindow;
 
         // 跨应用跳转判定：必须在刷新 windowEnter、startSplashPoll 以及更新 lastPkg 之前执行！
         if (!sameApp && from != null) {
@@ -520,9 +527,11 @@ public class ClearScreenService extends AccessibilityService {
                     Prefs.bool(this, Prefs.K_STRICT, false),
                     Prefs.bool(this, Prefs.K_SHAKE, true),
                     specialActive,
-                    inSplash);
+                    inSplash,
+                    callerReturn);
             Log.d(TAG, "jump decision " + from + " -> " + pkg + " gap=" + gap
                     + " inSplash=" + inSplash + " special=" + specialActive
+                    + " return=" + callerReturn
                     + " block=" + d.block + " reason=" + d.reason);
 
             if (d.block) {
@@ -554,12 +563,19 @@ public class ClearScreenService extends AccessibilityService {
         }
 
         // 未拦截跳转（包括同一个 App 内部切页面，或者从桌面正常打开一个 App）
+        if (!sameApp && from != null && !isSystemUi(from) && !BlockEngine.isExcluded(from)) {
+            prevPkg = from;
+            prevPkgSwitchAt = now;
+        }
         lastPkg = pkg;
         lastWindowAt = now;
 
-        // 只在「跨应用进入一个新应用」时启动开屏轮询。应用内切 Activity、输入法等都不算开屏：
-        // 否则在 B 站搜索框打字时轮询被反复重启，会把搜索建议里的「跳过开屏广告」点掉。
-        if (!sameApp && !isSystemUi(pkg)
+        // 只在「跨应用进入一个新应用」时启动开屏轮询。应用内切 Activity、输入法、支付回调与从支付页返回商户应用都不算开屏
+        boolean returnFromPayOrAuth = callerReturn
+                && (paymentWindow || BlockEngine.isPaymentOrSocialPkg(from) || BlockEngine.isExcluded(from));
+        if (!sameApp && !returnFromPayOrAuth && !paymentWindow
+                && !"com.tencent.mm".equals(pkg)
+                && !isSystemUi(pkg)
                 && !isAuthPrompt(pkg, event.getClassName())
                 && Prefs.bool(this, Prefs.K_SKIP, true)
                 && !BlockEngine.isExcluded(pkg)) {

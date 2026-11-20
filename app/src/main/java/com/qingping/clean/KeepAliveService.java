@@ -26,8 +26,8 @@ import android.util.Log;
 public class KeepAliveService extends Service implements SensorEventListener {
     private static final String TAG = "QingPing";
     private static final long TICK_MS = 60000;
-    private static final float SHAKE_THRESHOLD = 12.0f;  // 加速度合值（更灵敏捕捉微动）
-    private static final float ROTATE_THRESHOLD = 1.2f;  // 陀螺仪角速度 rad/s，「转动手机」互动广告
+    private static final float SHAKE_THRESHOLD = 14.5f;  // 加速度合值：仅真实摇晃触发（开屏微动已由会话防护期覆盖）
+    private static final float ROTATE_THRESHOLD = 2.2f;  // 陀螺仪角速度 rad/s：防日常手持或抬手支付误触发
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SensorManager sensorManager;

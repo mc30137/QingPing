@@ -6,7 +6,7 @@ import java.util.Set;
 
 /**
  * 纯 Java 判定逻辑（不依赖 Android API），方便单独推演与测试。
- * 误触跳转的判据是「窗口在极短时间内跨包切换，且没有用户点击事件，且目标是广告落地页」。
+ * 误触跳转的判据是「窗口在开屏期或极短时间内跨包切换，且没有用户点击事件，且目标是广告落地页」。
  */
 public final class BlockEngine {
     private BlockEngine() {
@@ -30,7 +30,7 @@ public final class BlockEngine {
     public static volatile long lastAutoClickMs = 0;
     private static volatile long lastJumpBlockMs = 0;
 
-    /** 系统界面 / 桌面 / 输入法 / 本应用：这些窗口切换不参与跳转判定 */
+    /** 系统界面 / 桌面 / 输入法 / 谷歌服务 / 账号与权限组件 / 本应用：这些窗口切换绝不参与跳转拦截，也不做开屏扫描 */
     private static final Set<String> EXCLUDED = new HashSet<>(Arrays.asList(
             "android", "com.android.systemui", "com.qingping.clean",
             "com.android.launcher", "com.android.launcher3",
@@ -40,16 +40,52 @@ public final class BlockEngine {
             "com.android.inputmethod.latin", "com.google.android.inputmethod.latin",
             "com.sohu.inputmethod.sogou", "com.baidu.input", "com.iflytek.inputmethod",
             "com.tencent.qqpinyin", "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
             "com.miui.securitycenter", "com.huawei.systemmanager",
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.miui.permcenter", "com.android.permissionsmodule",
             "com.samsung.android.permissioncontroller", "com.coloros.permcenter",
-            "com.vivo.permissionmanager", "com.huawei.permissionmanager"
+            "com.vivo.permissionmanager", "com.huawei.permissionmanager",
+            // 谷歌移动服务（GMS / Play 服务 / Play 商店凭据与内购弹窗 / 谷歌搜索与语音助手 / WebView）
+            "com.google.android.gms", "com.google.android.gsf", "com.google.android.gsf.login",
+            "com.android.vending", "com.google.android.googlequicksearchbox",
+            "com.google.android.webview", "com.android.webview",
+            "com.google.android.ext.services", "com.google.android.ext.shared",
+            "com.google.android.onetimeinitializer", "com.google.android.configupdater",
+            "com.google.android.captiveportallogin", "com.android.captiveportallogin",
+            "com.google.android.documentsui", "com.android.documentsui",
+            "com.google.android.apps.authenticator2", "com.google.android.marvin.talkback",
+            // 系统凭据管理、分享选择器、通话界面、健康连接与各厂商账号系统弹窗
+            "com.android.credentialmanager", "com.android.intentresolver",
+            "com.android.healthconnect.controller", "com.google.android.healthconnect.controller",
+            "com.android.incallui", "com.android.server.telecom", "com.android.phone",
+            "com.android.settings", "com.android.deskclock", "com.android.vpndialogs",
+            "com.android.certinstaller", "com.android.wifi.dialog",
+            "com.android.companiondevicemanager", "com.android.photopicker",
+            "com.android.htmlviewer",
+            "com.huawei.hwid", "com.huawei.hms",
+            "com.xiaomi.account", "com.miui.cloudservice", "com.miui.guardprovider",
+            "com.miui.screenshot", "com.miui.screenrecorder",
+            "com.miui.tsmclient", "com.mipay.wallet"
     ));
 
-    /** 全时段强广告落地目标：各家应用商店、独立浏览器、各厂商快应用服务框架 */
+    /**
+     * 支付与社交授权核心应用：
+     * 1) 任何购物/业务应用跳向它们（如淘宝跳微信支付、支付宝收银台、云闪付、QQ/微信登录）绝不拦截；
+     * 2) 从它们跳回商户应用（如微信支付完成自动返回淘宝/美团）或聊天内点链接，绝不按广告跳转拦截。
+     */
+    private static final Set<String> PAYMENT_AND_SOCIAL_PKGS = new HashSet<>(Arrays.asList(
+            "com.tencent.mm", "com.tencent.mobileqq",
+            "com.eg.android.AlipayGphone", "com.unionpay",
+            "com.mipay.wallet", "com.miui.tsmclient",
+            "com.huawei.wallet", "com.finshell.wallet",
+            "com.heytap.wallet", "com.vivo.wallet",
+            "cn.gov.pbc.dcep"
+    ));
+
+    /** 全时段强广告落地目标：国内各家应用商店、独立浏览器、各厂商快应用服务框架（不含 Google Play） */
     private static final Set<String> ALWAYS_JUMP_TARGETS = new HashSet<>(Arrays.asList(
-            "com.android.vending", "com.tencent.android.qqdownloader",
+            "com.tencent.android.qqdownloader",
             "com.xiaomi.market", "com.huawei.appmarket", "com.hihonor.appmarket",
             "com.oppo.market", "com.heytap.market", "com.vivo.appstore", "com.bbk.appstore",
             "com.sec.android.app.samsungapps", "com.meizu.mstore", "com.oneplus.market",
@@ -80,7 +116,33 @@ public final class BlockEngine {
             return true;
         }
         String p = pkg.toLowerCase();
-        return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher");
+        return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher")
+                || p.startsWith("com.google.android.gms") || p.startsWith("com.google.android.gsf")
+                || p.contains("permissioncontroller") || p.contains("credentialmanager")
+                || p.contains("intentresolver") || p.contains("healthconnect")
+                || p.contains("incallui") || p.contains("packageinstaller");
+    }
+
+    public static boolean isPaymentOrSocialPkg(String pkg) {
+        return pkg != null && PAYMENT_AND_SOCIAL_PKGS.contains(pkg);
+    }
+
+    /** 识别微信支付/登录回调页、支付宝收银台、系统生物识别或凭据弹窗 Activity */
+    public static boolean isPaymentOrAuthWindow(String pkg, CharSequence className) {
+        if (className == null) {
+            return false;
+        }
+        String c = className.toString();
+        return c.contains("WXPayEntry") || c.contains("WXEntry")
+                || c.contains("WXCustomSchemeEntry") || c.contains("WXBizEntry")
+                || c.contains("WalletPay") || c.contains("WalletIap")
+                || c.contains("OrderHandlerUI") || c.contains("WalletBrandUI")
+                || c.contains("WalletCheckPwd") || c.contains("H5PayActivity")
+                || c.contains("PayResultActivity") || c.contains("MspContainerActivity")
+                || c.contains("FlyBirdWindowActivity") || c.contains("AlipayLogin")
+                || c.contains("SDKOAuth") || c.contains("AccountPicker")
+                || c.contains("SignInHubActivity") || c.contains("BiometricPrompt")
+                || c.contains("GrantCredentials") || c.contains("Credential");
     }
 
     public static boolean isAuthPrompt(String pkg, CharSequence className) {
@@ -90,14 +152,23 @@ public final class BlockEngine {
         if (pkg.equals("android") || pkg.contains("permissioncontroller")
                 || pkg.contains("permcenter") || pkg.contains("permissionmanager")
                 || pkg.contains("permissionsmodule")
-                || pkg.equals("com.android.packageinstaller")
-                || pkg.startsWith("com.miui.securitycenter")) {
+                || pkg.contains("packageinstaller")
+                || pkg.contains("credentialmanager")
+                || pkg.contains("intentresolver")
+                || pkg.contains("healthconnect")
+                || pkg.startsWith("com.miui.securitycenter")
+                || pkg.startsWith("com.google.android.gms")
+                || pkg.startsWith("com.google.android.gsf")
+                || pkg.equals("com.huawei.hwid")
+                || pkg.equals("com.xiaomi.account")) {
             return true;
         }
         if (className != null) {
             String c = className.toString();
             if (c.contains("GrantPermissions") || c.contains("PermissionDialog")
-                    || c.contains("RequestPermissions") || c.contains("AppOps")) {
+                    || c.contains("RequestPermissions") || c.contains("AppOps")
+                    || c.contains("AccountPicker") || c.contains("SignInHubActivity")
+                    || c.contains("BiometricPrompt") || c.contains("Credential")) {
                 return true;
             }
         }
@@ -105,7 +176,7 @@ public final class BlockEngine {
     }
 
     public static boolean isAlwaysJumpTarget(String pkg) {
-        if (pkg == null) {
+        if (pkg == null || isExcluded(pkg)) {
             return false;
         }
         if (ALWAYS_JUMP_TARGETS.contains(pkg)) {
@@ -122,7 +193,8 @@ public final class BlockEngine {
     }
 
     public static boolean isSplashAdTarget(String pkg) {
-        return pkg != null && (isAlwaysJumpTarget(pkg) || SPLASH_AD_TARGETS.contains(pkg));
+        return pkg != null && !isExcluded(pkg)
+                && (isAlwaysJumpTarget(pkg) || SPLASH_AD_TARGETS.contains(pkg));
     }
 
     public static class Decision {
@@ -138,13 +210,22 @@ public final class BlockEngine {
     public static Decision onWindowSwitch(String from, String to, long gapMs, long now,
                                           boolean jumpEnabled, boolean strict,
                                           boolean shakeGuard, boolean special) {
-        return onWindowSwitch(from, to, gapMs, now, jumpEnabled, strict, shakeGuard, special, false);
+        return onWindowSwitch(from, to, gapMs, now, jumpEnabled, strict, shakeGuard, special,
+                false, false);
     }
 
     public static Decision onWindowSwitch(String from, String to, long gapMs, long now,
                                           boolean jumpEnabled, boolean strict,
                                           boolean shakeGuard, boolean special,
                                           boolean inSplashGuard) {
+        return onWindowSwitch(from, to, gapMs, now, jumpEnabled, strict, shakeGuard, special,
+                inSplashGuard, false);
+    }
+
+    public static Decision onWindowSwitch(String from, String to, long gapMs, long now,
+                                          boolean jumpEnabled, boolean strict,
+                                          boolean shakeGuard, boolean special,
+                                          boolean inSplashGuard, boolean isCallerReturn) {
         if (!jumpEnabled) {
             return new Decision(false, "已关闭");
         }
@@ -153,6 +234,12 @@ public final class BlockEngine {
         }
         if (isExcluded(from) || isExcluded(to)) {
             return new Decision(false, "系统窗口");
+        }
+        if (isPaymentOrSocialPkg(from) || isPaymentOrSocialPkg(to)) {
+            return new Decision(false, "支付或社交应用");
+        }
+        if (isCallerReturn) {
+            return new Decision(false, "返回原应用");
         }
         if (now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
             return new Decision(false, "冷却中");
@@ -171,8 +258,9 @@ public final class BlockEngine {
 
         boolean recentUserClick = now - lastUserClickMs < USER_CLICK_GRACE_MS;
 
-        // ③ 摇一摇窗口（不再被 gapMs<=1200 短路！）
-        if (shakeGuard && now < shakeUntilMs && !recentUserClick) {
+        // ③ 摇一摇窗口：仅拦截跳向广告目标（或开启严格模式），绝不误伤正常应用切换与支付弹窗
+        if (shakeGuard && now < shakeUntilMs && !recentUserClick
+                && (isSplashAdTarget(to) || strict)) {
             return new Decision(true, "摇一摇窗口");
         }
 
