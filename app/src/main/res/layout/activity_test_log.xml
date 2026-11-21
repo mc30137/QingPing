@@ -85,5 +85,6 @@
         android:clipToPadding="false"
         android:divider="@android:color/transparent"
         android:dividerHeight="8dp"
+        android:listSelector="@android:color/transparent"
         android:scrollbars="none" />
 </LinearLayout>

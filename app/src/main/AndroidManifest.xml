@@ -43,7 +43,8 @@
         <activity
             android:name=".RulesActivity"
             android:exported="false"
-            android:label="@string/title_rules" />
+            android:label="@string/title_rules"
+            android:windowSoftInputMode="stateHidden|adjustPan" />
 
         <activity
             android:name=".TestLogActivity"
