@@ -34,7 +34,7 @@ final class JumpController {
                 done = true;
                 return Step.CONFIRM;
             }
-            if (attempts == 0 && now - start <= 220) {
+            if (attempts == 0 && now - start <= (BlockEngine.SPECIAL_PKG.equals(from) ? 900 : 220)) {
                 return Step.WAIT;
             }
         } else if (target.equals(active)) {

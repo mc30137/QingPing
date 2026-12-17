@@ -14,6 +14,25 @@ final class WindowTracker {
     private String prevPkg;
     private long prevPkgSwitchAt;
     private long lastWinCheckAt;
+    private long campusAdAt = -1;
+
+    boolean campusForeground() {
+        return BlockEngine.SPECIAL_PKG.equals(lastPkg);
+    }
+
+    void campusAdInteraction(long now) {
+        if (campusForeground()) {
+            campusAdAt = now;
+        }
+    }
+
+    boolean campusTarget(String pkg) {
+        return campusForeground() && !protectedWindow() && BlockEngine.isSplashAdTarget(pkg);
+    }
+
+    private boolean recentCampusAd(long now) {
+        return campusAdAt >= 0 && now >= campusAdAt && now - campusAdAt <= 4000;
+    }
     // 只记录受保护窗口的归属，不更新跨包来源。锁屏期间的系统窗口可能没有退出事件。
     private String protectedPkg;
 
@@ -87,8 +106,7 @@ final class WindowTracker {
     }
 
     private static boolean scanning(String pkg, SplashSession active, long now) {
-        return active != null && active.pkg.equals(pkg)
-                && now - active.enter < (active.special ? SPECIAL_MS : SPLASH_MS);
+        return active != null && active.pkg.equals(pkg) && !active.expired(now);
     }
 
     boolean dueForProbe(long now) {
@@ -145,11 +163,14 @@ final class WindowTracker {
         boolean back = payment || returning(pkg, now);
         BlockEngine.Decision decision = null;
         if (changed && from != null) {
-            Long entered = windowEnter.get(from);
-            boolean enhanced = options.enhanced && BlockEngine.SPECIAL_PKG.equals(from)
-                    && entered != null && now - entered < SPECIAL_MS;
+            boolean enhanced = options.enhanced && campusForeground();
+            boolean adClick = enhanced && recentCampusAd(now);
+            // 返回上个包只是支付回跳的启发式信号，已识别支付窗口始终豁免。
+            if (enhanced && !payment && (adClick || BlockEngine.isSplashAdTarget(pkg))) {
+                back = false;
+            }
             decision = BlockEngine.onWindowSwitch(from, pkg, gap, now, options.jump,
-                    options.strict, options.shake, enhanced, guarded(now, active), back);
+                    options.strict, options.shake, enhanced, guarded(now, active) || adClick, back);
             if (decision.block) {
                 return new Change(Action.BLOCK, from, gap, back, decision);
             }
@@ -161,13 +182,19 @@ final class WindowTracker {
             prevPkg = from;
             prevPkgSwitchAt = now;
         }
+        if (changed) {
+            campusAdAt = -1;
+        }
         lastPkg = pkg;
         lastWindowAt = now;
         Action action = changed && active != null && !active.pkg.equals(pkg)
                 ? Action.LEAVE : Action.KEEP;
-        if (changed && !BlockEngine.suppressReturnScan(from, back, payment)
+        boolean resumeCampus = !changed && options.enhanced && campusForeground() && active == null;
+        if ((changed || resumeCampus) && !BlockEngine.suppressReturnScan(from, back, payment)
                 && scanAllowed(pkg, className) && !scanning(pkg, active, now)) {
-            open(pkg, now);
+            if (changed) {
+                open(pkg, now);
+            }
             action = Action.START;
         }
         return new Change(action, from, gap, back, decision);

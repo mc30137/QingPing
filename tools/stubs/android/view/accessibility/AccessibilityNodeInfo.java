@@ -13,6 +13,8 @@ public final class AccessibilityNodeInfo {
     public boolean focused;
     public int x, y, w = 1000, h = 2000;
     public int reads;
+    public AccessibilityNodeInfo parent;
+    public AccessibilityNodeInfo getParent() { return parent; }
 
     public void getBoundsInScreen(Rect r) {
         r.left = x;

@@ -12,6 +12,11 @@ final class SplashScanner {
     private static final String[] QUICK = {"跳过", "skip", "关闭"};
     private static final String[] EXTRA = {"跳过", "skip", "关闭", "×", "✕", "close"};
 
+    private static final String[] CAMPUS_CLOSE_IDS = {
+            Rule.SPECIAL_PKG + ":id/tianmu_suspend_iv_close",
+            Rule.SPECIAL_PKG + ":id/ad_close"
+    };
+
     static final class Target {
         final int x, y;
         final String id;
@@ -64,6 +69,76 @@ final class SplashScanner {
     private boolean incomplete;
     private boolean skipText;
     private boolean focused;
+    private Target suppressed;
+    private Target verifying;
+
+    void suppress(Target target) {
+        // 四次仍未消失的按钮在当前会话内不再重试，其他广告仍可处理。
+        suppressed = target;
+    }
+
+    static boolean campusAdSource(AccessibilityNodeInfo source) {
+        AccessibilityNodeInfo node = source;
+        try {
+            for (int depth = 0; depth < 4 && node != null; depth++) {
+                if (!Rule.SPECIAL_PKG.equals(String.valueOf(node.getPackageName()))) {
+                    return false;
+                }
+                String id = node.getViewIdResourceName();
+                if (id != null && (id.endsWith("/home_banner") || id.endsWith("/iv_banner")
+                        || id.endsWith("/home_ad") || id.contains("/tianmu_")
+                        || id.contains("/ad_") || id.contains("_ad_container")
+                        || id.contains("/tt_splash") || id.contains("/gdt_"))) {
+                    return true;
+                }
+                if ("广告".contentEquals(String.valueOf(node.getText()))
+                        || "广告".contentEquals(String.valueOf(node.getContentDescription()))) {
+                    return true;
+                }
+                AccessibilityNodeInfo parent = node.getParent();
+                if (node != source) {
+                    node.recycle();
+                }
+                node = parent;
+            }
+            return false;
+        } finally {
+            if (node != null && node != source) {
+                node.recycle();
+            }
+        }
+    }
+
+    private static boolean adContext(AccessibilityNodeInfo node) {
+        if (campusAdSource(node)) {
+            return true;
+        }
+        AccessibilityNodeInfo parent = node.getParent();
+        if (parent == null) {
+            return false;
+        }
+        try {
+            List<AccessibilityNodeInfo> labels = parent.findAccessibilityNodeInfosByText("广告");
+            if (labels == null) {
+                return false;
+            }
+            try {
+                for (AccessibilityNodeInfo label : labels) {
+                    if (label.isVisibleToUser() && ("广告".equals(String.valueOf(label.getText()))
+                            || "广告".equals(String.valueOf(label.getContentDescription())))) {
+                        return true;
+                    }
+                }
+            } finally {
+                for (AccessibilityNodeInfo label : labels) {
+                    label.recycle();
+                }
+            }
+            return false;
+        } finally {
+            parent.recycle();
+        }
+    }
 
     SplashScanner(SplashSession session, List<Rule> rules, int width, int height) {
         this(session, rules, width, height, System::nanoTime);
@@ -131,6 +206,10 @@ final class SplashScanner {
         nodes = texts = 0;
         fallbackNs = 0;
         incomplete = skipText = focused = false;
+        // 插屏消失后可能立即露出下一条横幅。仅复查原按钮，避免把第二条当成失败。
+        if (session.special && pending != null) {
+            return verify(root, pending);
+        }
         // ID 命中必须复查完整 ID。只查快速关键词会把仍在的图标误判为消失。
         Target hit = null;
         if (pending != null && pending.id != null) {
@@ -154,6 +233,14 @@ final class SplashScanner {
         boolean traversed = (imageDelay == Long.MAX_VALUE || now - session.enter >= imageDelay)
                 && session.takeFallback(now);
         if (traversed) {
+            if (session.special) {
+                for (String id : CAMPUS_CLOSE_IDS) {
+                    hit = first(root.findAccessibilityNodeInfosByViewId(id), null);
+                    if (hit != null) {
+                        return hit;
+                    }
+                }
+            }
             started = clock.getAsLong();
             hit = visit(root, 0);
             fallbackNs = clock.getAsLong() - started;
@@ -167,7 +254,8 @@ final class SplashScanner {
                 return hit;
             }
         }
-        if (points.isEmpty() || !session.allowsCoordinate() || skipText || incomplete) {
+        if (points.isEmpty() || !session.allowsCoordinate() || skipText || incomplete
+                || now - session.enter > WindowTracker.SPLASH_MS) {
             return null;
         }
         Rect bounds = new Rect();
@@ -185,6 +273,15 @@ final class SplashScanner {
 
     // 复查失败时放弃本轮。用最新中心点，避免倒计时或布局变化后点到旧位置。
     Target verify(AccessibilityNodeInfo root, Target target) {
+        verifying = target;
+        try {
+            return lookup(root, target);
+        } finally {
+            verifying = null;
+        }
+    }
+
+    private Target lookup(AccessibilityNodeInfo root, Target target) {
         if (target.id != null) {
             Target byId = first(root.findAccessibilityNodeInfosByViewId(target.id), null);
             if (byId != null && target.sameButton(byId)) {
@@ -220,7 +317,7 @@ final class SplashScanner {
                     skipText = true;
                 }
                 Target hit = match(node, keyword);
-                if (hit != null) {
+                if (hit != null && (verifying == null || verifying.sameButton(hit))) {
                     return hit;
                 }
             }
@@ -244,6 +341,15 @@ final class SplashScanner {
         String id = node.getViewIdResourceName();
         CharSequence text = node.getText();
         CharSequence desc = node.getContentDescription();
+        if (session.special && (RuleMatcher.campusClose(text) || RuleMatcher.campusClose(desc))) {
+            boolean explicit = String.valueOf(text).contains("广告") || String.valueOf(desc).contains("广告")
+                    || "close ad".equalsIgnoreCase(String.valueOf(text))
+                    || "close ad".equalsIgnoreCase(String.valueOf(desc))
+                    || RuleMatcher.campusCloseId(id);
+            if (!explicit && !adContext(node)) {
+                return null;
+            }
+        }
         if (!RuleMatcher.matches(rules, session.pkg, session.special, r.top / (float) height,
                 text, desc, id)) {
             return null;
@@ -255,7 +361,8 @@ final class SplashScanner {
             CharSequence label = text == null || text.length() == 0 ? desc : text;
             keyword = label == null ? null : label.toString();
         }
-        return new Target(r.centerX(), r.centerY(), id, keyword, false);
+        Target match = new Target(r.centerX(), r.centerY(), id, keyword, false);
+        return suppressed != null && suppressed.sameButton(match) ? null : match;
     }
 
     private Target visit(AccessibilityNodeInfo node, int depth) {

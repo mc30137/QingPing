@@ -74,6 +74,32 @@ public final class WindowTest {
         check(APP.equals(state(w, "com.example.other", 31000).from), "解锁探测不改来源");
     }
 
+    private static void campus() {
+        WindowTracker w = new WindowTracker();
+        String sport = BlockEngine.SPECIAL_PKG;
+        state(w, TARGET, 1000);
+        check(state(w, sport, 10000).action == START, "从商业应用进入校园");
+        BlockEngine.lastUserClickMs = 19900;
+        check(state(w, TARGET, 20000).action == BLOCK, "首页横幅回跳上个商业包");
+        check(w.campusTarget(TARGET) && !w.campusTarget(AUTH), "无状态事件的目标过滤");
+        check(state(w, "com.xiaomi.market", 400000).action == BLOCK, "五分钟后商店跳转");
+        check(state(w, sport, 401000).action == START, "返回校园恢复扫描");
+        w.campusAdInteraction(408000);
+        check(state(w, "com.example.promo", 409000).action == BLOCK, "横幅引发未知包跳转");
+        check(w.onState("com.tencent.mm", "WalletPay", 409100, null, SETTINGS).action != BLOCK,
+                "真实收银台豁免");
+        w = new WindowTracker();
+        state(w, sport, 10000);
+        check(w.onState(TARGET, "Main", 30000, null,
+                new WindowTracker.Options(true, false, true, false)).action != BLOCK, "关闭增强");
+        w = new WindowTracker();
+        state(w, sport, 10000);
+        w.campusAdInteraction(11000);
+        check(state(w, "com.example.other", 20000).action == START, "交互过期不滥拦");
+        check(!w.campusTarget(TARGET), "离开校园后不影响其他包");
+        BlockEngine.lastUserClickMs = 0;
+    }
+
     private static final class Queue implements UnlockController.Tasks {
         final TreeMap<Long, Runnable> tasks = new TreeMap<>();
         long time;
@@ -144,6 +170,7 @@ public final class WindowTest {
 
     public static void main(String[] args) {
         windows();
+        campus();
         unlock();
         System.out.println("WindowTest passed: " + checks);
     }

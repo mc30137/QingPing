@@ -280,6 +280,11 @@ public final class BlockEngine {
             return new Decision(true, "跳过误触热区");
         }
 
+        // 首页横幅可能在数分钟之后才触发，且广告 SDK 也会发出点击事件。
+        if (special && isSplashAdTarget(to) && !inSplashGuard) {
+            return new Decision(true, "校园广告落地页");
+        }
+
         // ② 专属增强应用：开屏期或 3.5s 瞬时窗口内直接拦截
         if (special && (inSplashGuard || (gapMs >= 0 && gapMs <= SPECIAL_JUMP_WINDOW_MS))) {
             return new Decision(true, "专属严格拦截");

@@ -20,19 +20,34 @@ final class RuleMatcher {
         return s != null && s.length() <= 16 && pattern.matcher(s).find();
     }
 
+    static boolean campusCloseId(String id) {
+        if (id == null) {
+            return false;
+        }
+        String part = id.substring(id.indexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return part.contains("ad_close") || part.contains("close_ad")
+                || part.contains("banner_close") || part.contains("close_banner")
+                || part.contains("splash_close") || part.contains("close_splash")
+                || part.contains("interstitial_close") || part.contains("ad_dismiss")
+                || (part.startsWith("tianmu_") && part.endsWith("_close"));
+    }
+
+    static boolean campusClose(CharSequence label) {
+        if (label == null) {
+            return false;
+        }
+        String value = label.toString().trim().toLowerCase(Locale.ROOT);
+        return value.equals("关闭") || value.equals("close") || value.equals("×")
+                || value.equals("✕") || value.equals("✖") || value.equals("关闭广告")
+                || value.equals("关闭此广告") || value.equals("广告关闭") || value.equals("close ad");
+    }
+
     static boolean matches(List<Rule> rules, String pkg, boolean special, float top,
                            CharSequence text, CharSequence desc, String id) {
         String part = id == null ? "" : id.substring(id.indexOf('/') + 1).toLowerCase(Locale.ROOT);
         if (special && Rule.SPECIAL_PKG.equals(pkg)) {
-            String joined = ((text == null ? "" : text) + " " + (desc == null ? "" : desc))
-                    .toLowerCase(Locale.ROOT);
-            if (joined.length() <= 24 && (joined.contains("跳过") || joined.contains("skip")
-                    || joined.contains("关闭") || joined.contains("close")
-                    || joined.contains("×") || joined.contains("✕"))) {
-                return true;
-            }
-            if (part.contains("skip") || part.contains("close")
-                    || part.contains("count_down") || part.contains("splash")) {
+            if (campusClose(text) || campusClose(desc) || strong(text) || strong(desc)
+                    || campusCloseId(part)) {
                 return true;
             }
         } else if (top > 0.3f && !strong(text) && !strong(desc) && !part.contains("skip")

@@ -28,7 +28,7 @@ final class SplashSession {
     }
 
     boolean expired(long now) {
-        return now - enter > (special ? WindowTracker.SPECIAL_MS : WindowTracker.SPLASH_MS);
+        return !special && now - enter > WindowTracker.SPLASH_MS;
     }
 
     long nextPollDelay(long now) {
@@ -42,7 +42,8 @@ final class SplashSession {
         if (pollIndex < POLL_MS.length) {
             return POLL_MS[pollIndex++] - elapsed;
         }
-        return special ? 1000 : -1;
+        // 五分钟后转为内容事件驱动，不让后台长时间轮询。
+        return special && elapsed < WindowTracker.SPECIAL_MS ? 1000 : -1;
     }
 
     boolean takeFallback(long now) {
@@ -52,6 +53,14 @@ final class SplashSession {
         }
         fallbackAt = now;
         return true;
+    }
+
+    void abandonButton() {
+        attempts = 0;
+        firstMissing = 0;
+        inFlight = false;
+        shot = null;
+        finished = !special;
     }
 
     boolean allowsCoordinate() {
@@ -82,7 +91,7 @@ final class SplashSession {
                 return Step.TAP;
             }
             if (attempts >= 4 && now - lastTap >= 600) {
-                finished = true;
+                abandonButton();
                 return Step.STOP;
             }
         } else if (pending()) {
