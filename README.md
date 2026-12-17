@@ -65,7 +65,7 @@ ClearScreenService ── WindowTracker + ScreenReceiver / UnlockController
         │    ├─ SplashPolicy / CampusAdPolicy → RuleMatcher
         │    ├─ 文字 / ID → 复核 → dispatchGesture → 连续两次确认消失
         │    └─ 指定包名坐标 → 单次手势，结果无法核实，不计数
-        └─ BlockEngine + JumpController → BACK → 确认来源包
+        └─ BlockEngine + JumpState + JumpCoordinator / JumpController → BACK → 确认来源包
 
 确认成功 → StatsRecorder → StatsDb → 主界面、统计页、守护通知
 
@@ -83,8 +83,8 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | `WindowTracker.java` | 跨包窗口状态、来源判断和开屏防护 |
 | `UnlockController.java` / `ScreenReceiver.java` | 熄屏计时、解锁探测和屏幕广播 |
 | `SplashSession.java` / `SplashScanner.java` | 开屏状态、节点查询、重试和成功确认 |
-| `RuleMatcher.java` / `JumpController.java` | 控件匹配、跨包返回与结果确认 |
-| `BlockEngine.java` | 纯 Java 跳转判定（排除用户主动点击、系统窗口、冷却） |
+| `RuleMatcher.java` / `JumpController.java` / `JumpCoordinator.java` | 控件匹配、跨包返回协调、失败/超时恢复与结果确认 |
+| `BlockEngine.java` / `JumpState.java` | 纯 Java 无状态跳转判定与包级交互/冷却/放弃状态（排除用户主动点击、系统窗口、冷却） |
 | `Rule.java` / `RuleStore.java` | 文字正则 / 控件 ID 片段 / 绝对坐标 / 图片广告千分比坐标 / 应用专属增强白名单，内置 + 自定义 |
 | `StatsRecorder.java` / `StatsDb.java` | 后台队列、按包累计、按日计数与最近 500 条明细，事务写入 |
 | `ShotCapture.java` | 测试模式截屏：确定性路径、异步保存 JPEG、最多保留 60 张、清空 |
@@ -547,6 +547,12 @@ v1.4 的四层防误触（聚焦输入框探测、完全匹配文字正则、位
 - 主动轮询结束后，已完成的手势仍可在本次派发后的 3 秒内复查。关闭动画未结束或暂时取不到窗口时继续等待，确认、取消或超时后停止。不可验证的坐标手势不重试、不统计。
 - `SplashPolicy` 默认使用通用规则。仅白名单开启且包名准确匹配时使用 `CampusAdPolicy`，集中维护关闭控件 ID、广告上下文和长驻频率。跨包标签不能作为关闭证据，已知广告图片、容器和横幅本身不可点。跨应用跳转判定保持 v1.18 行为。
 - `py tools/test_behavior.py` 包含虚拟时钟下的开屏控制器联测，覆盖同包重开、旧回调、授权和锁屏、手势拒绝、确认超时、规则重载和解锁去重。
+
+### v1.20（versionCode 21）通用跳转状态机重构
+
+- 新增 `JumpState` 按包名独立持有 `userClick`、`autoClick`、`shake`、`cooldown` 与 `abandoned(from, target)` 状态（带单调时间保护），并在切换提交新包时自动清理旧包交互状态，消除进程级静态可变时间戳造成的跨包串扰。
+- `BlockEngine.onWindowSwitch` 保持无状态纯判定；`KeepAliveService` 通过 `ClearScreenService.onShakeDetected` 写入前景包摇动状态。
+- 新增 `JumpCoordinator` 负责 BACK 派发、轮询、人工介入/桌面/第三方打断取消及失败恢复：两次 BACK 失败或已派发 BACK 后超时均标记 `abandoned` 并立即停止轮询，不改写 `lastPkg`，等待后续有效窗口事件恢复来源归属。
 
 ### v1.21（versionCode 22）今日计数与测试日志
 

@@ -1,10 +1,13 @@
 # 把「清屏」从 WorkBuddy 迁到 Google Antigravity（反重力）
 
+> [!NOTE]
+> 该迁移已完成，仅作换机或复现参考。当前交接与约束请直接读 [AGENTS.md](../../AGENTS.md)、[PROJECT_INDEX.md](../../PROJECT_INDEX.md) 与 [NOW.md](../../NOW.md)。
+
 ## 先说结论
 
 WorkBuddy 的工作区本质上就是一个普通文件夹，`qingping/` 是完整 Gradle 工程，**直接把整个目录搬到新位置、用 Antigravity 打开那个目录即可**。不需要重新建工程、也不需要手动逐个复制源码。
 
-完整会话历史不随代码迁移。接手时读 [AGENTS.md](AGENTS.md)、[PROJECT_INDEX.md](PROJECT_INDEX.md) 和 [NOW.md](NOW.md)，再按索引读取对应模块契约。历史诊断按需查 [.workbuddy/README.md](.workbuddy/README.md)。
+完整会话历史不随代码迁移。接手时读 [AGENTS.md](../../AGENTS.md)、[PROJECT_INDEX.md](../../PROJECT_INDEX.md) 和 [NOW.md](../../NOW.md)，再按索引读取对应模块契约。历史诊断按需查 [.workbuddy/README.md](../../.workbuddy/README.md)。
 
 ## 第 1 步：选定同一份代码
 
@@ -49,4 +52,4 @@ python tools/verify_project.py                       # 期望全部通过
 .\gradlew assembleDebug --no-daemon --console=plain   # 期望 BUILD SUCCESSFUL
 ```
 
-真机安装和重绑按 [测试契约](docs/contracts/testing.md) 与 [AGENTS.md](AGENTS.md) 操作。测试前弹窗提醒用户解锁，保留其他无障碍服务及自动熄屏设置。
+真机安装和重绑按 [测试契约](../contracts/testing.md) 与 [AGENTS.md](../../AGENTS.md) 操作。测试前弹窗提醒用户解锁，保留其他无障碍服务及自动熄屏设置。

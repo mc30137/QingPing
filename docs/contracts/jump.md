@@ -11,9 +11,7 @@
 - 仅瞬时 `systemui` 浮层保留当前跳转监控；桌面、授权框、输入法与第三方包均取消监控。
 - 现有校园严格策略只允许白名单来源。层级补查只能复核前台，不得借机提交跨包状态。保持授权、支付、正常返回原调用方的豁免。
 
-## 下一轮回归建议
+## 验证与暂缓事项
 
-1. 真机安装 v1.20 后，按 [测试契约](testing.md) 弹窗提醒解锁并核对冷启动跳过、跳转返回及跨应用切换日志。
-2. 运动世界校园随机强制跳转仍暂缓处理，等真实复现后再采样分析。
-
-参考 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)、[跳转协调测试](../../tools/JumpCoordinatorTest.java)。
+- 覆盖安装或改动跳转状态机后，按 [测试契约](testing.md) 核对冷启动跳过、跳转返回及跨应用切换日志；暂缓事项见 [当前交接](../../NOW.md)。
+- 参考 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)、[跳转协调测试](../../tools/JumpCoordinatorTest.java)。

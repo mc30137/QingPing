@@ -20,6 +20,6 @@
 
 ## 需要历史证据时
 
-- 查决策先看 [架构沿革](docs/archive/architecture_history.md) 或 [已否决方案](docs/archive/rejected_approaches.md)，再定位 [README](README.md) 的具体版本。
+- 查决策先看 [架构沿革](docs/archive/architecture_history.md) 或 [已否决方案](docs/archive/rejected_approaches.md)，再定位 [README](README.md) 的具体版本；换机参考见 [迁移归档](docs/archive/migration_to_antigravity.md)。
 - 查真机记录按 [日期索引](.workbuddy/README.md) 跳转。旧日志中的数字仅描述当时版本。
 - 交接时更新 [NOW.md](NOW.md)，文件职责变化时同步本表。避免在多个工具入口维护副本。

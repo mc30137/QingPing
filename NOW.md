@@ -1,17 +1,17 @@
 # 清屏当前交接
 
-更新于 2026-12-18。分支 `main`，本次提交为 v1.21（22），基于 `cf3cd58`（v1.20）。先核对 `git status -sb -uall` 和 `git log -3 --oneline`。
+更新于 2026-12-18。分支 `main`，代码基线为 `3d2427c`（v1.21 / versionCode 22），本轮已完成记忆与文档归档。先核对 `git status -sb -uall` 和 `git log -3 --oneline`。
 
 ## 本轮完成
 
 - SQLite v3 将今日计数与 500 条明细上限分开。确认时记录时区，按包、按日和明细同事务写入或清空。v1/v2 升级补列并回填现有明细中的昨天和今天，已被裁掉的历史明细无法恢复。
 - 测试日志用 ShotLoader 后台解码和缓存缩略图，隔离行复用、关闭、刷新后的旧回调。整理统计和日志页字符串。未改无障碍能力和跳过策略。
-
 - 后续改动包括 ClearScreenService、MainActivity、BootReceiver、Notify、BlockEngine、tools/BlockEngineTest.java。合并解绑清理，按当前实例隔离旧回调，移除低于 minSdk 26 的冗余分支，用 Locale.ROOT 处理包名。
+- 记忆与文档归档：将 `.workbuddy/memory/2026-11-05.md` 按日期无损拆分为 2026-11-05 至 2026-11-11 共 6 份，规范化 `2026-12-17.md` 与 `.workbuddy/README.md` 索引，补齐 `docs/archive/`（v1.13/v1.20/v1.21 沿革与否决方案）及 `README.md` v1.20 记录，并将一次性迁移指南迁至 `docs/archive/migration_to_antigravity.md`。
 
 ## 验证与设备
 
-- 自检 150/150，JVM 6 套 406 项全过，assembleDebug 和 lintDebug 成功，Lint 0 错误、59 警告。隔离库与合成图片真机回归 36 项通过。详见[当天记录](.workbuddy/memory/2026-12-17.md)。
+- 代码基线（`3d2427c`）：自检 150/150，JVM 6 套 406 项全过，assembleDebug 和 lintDebug 成功，Lint 0 错误、59 警告。隔离库与合成图片真机回归 36 项通过。详见[当天记录](.workbuddy/memory/2026-12-17.md)。
 - 小米 23117RK66C 已从 v1.20 覆盖安装 v1.21（22）原包（91d7e57e…0d23）。迁移前后汇总、今日和明细一致，验证统计页排序和滚动、日志空态、单条缩略图与大图预览控件、刷新。百度网盘冷启动确认一次跳过，累计 840 → 841、今日 13 → 14、跳转维持 77，明细仍为 500。
 - 23:49 已覆盖安装后续重构包（同版本号，默认 Debug 输出 ea439f9f…fd29，与手机一致）。仅启动清屏验证连接和统计，重绑后无告警误报，清屏与小米钱包均已绑定。未在此包重测网盘。
 - 手机已回桌面，自动熄屏 300000 ms。测试模式已恢复关闭，手机留有本次 1 张测试截图，无待处理设备操作或后台任务。

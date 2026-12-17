@@ -13,5 +13,9 @@
 | 内置 ID 无边界包含 ad_close | v1.17 前 download_close 被误判 | ScannerTest 的 ID 碰撞负例 |
 | 把移动当消失，或刷新规则时清空失败历史 | 误记账或重复手势 | 位移、重读规则、旧回调隔离 |
 | 依赖下一次外部事件复查已派发手势 | 长驻页面动画结束后可能漏记 | SplashControllerTest.delayedConfirmation |
+| 进程级静态可变时间戳维护跳转点击/摇动/冷却 | 跨包状态串扰（v1.20 已移除） | BlockEngineTest、WindowTest |
+| BACK 失败或超时后直接改写 `lastPkg` 或无限轮询 | 破坏跨包来源归属或死循环；改为记录 `abandoned(from, target)` 并停轮询，待后续有效事件恢复 | JumpCoordinatorTest |
+| 依赖最近 500 条明细汇总当日总数，或用累计数补差 | 单日超 500 次截断失真、补差伪造日期；改为 SQLite v3 `daily_stats` 独立按本地日期计数 | StorageTest |
+| 主线程同步解码截图，或服务解绑旧回调直接清理全局连接态 | 列表卡顿或覆盖新实例绑定；改为 `ShotLoader` 后台解码与按当前实例隔离清理 | StorageTest、重绑验证 |
 
 历史实测与本地模拟分别标注在 [验证记录](../../.workbuddy/README.md)。
