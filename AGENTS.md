@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-包名 `com.qingping.clean`，当前版本 v1.14（versionCode 15）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
+包名 `com.qingping.clean`，当前版本 v1.15（versionCode 16）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
 
 ## 环境与命令（Windows）
 
@@ -15,7 +15,7 @@
 必跑命令（改完代码后）：
 
 ```
-python tools/verify_project.py                       # 工程一致性 + Java 语法自检，当前 120/120
+python tools/verify_project.py                       # 工程一致性 + Java 语法自检，当前 129/129
 .\gradlew assembleDebug --no-daemon --console=plain   # 编译 debug APK
 ```
 
@@ -35,7 +35,9 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 
 | 文件 | 职责 |
 | --- | --- |
-| `ClearScreenService.java` | 核心：事件入口、开屏轮询、快速查询 + 受限兜底遍历、手势点击、跳转返回、屏幕解锁补扫 |
+| `ClearScreenService.java` | Android 事件入口、轮询调度、手势与返回执行、结果记账 |
+| `WindowTracker.java` | 跨包状态、开屏防护、层级变化和解锁开窗判定 |
+| `ScreenReceiver.java` / `UnlockController.java` | 屏幕广播、熄屏计时、解锁探测与去重 |
 | `SplashSession.java` / `SplashScanner.java` | 每次开屏的状态和确认、快速查询与受限兜底遍历 |
 | `RuleMatcher.java` / `JumpController.java` | 控件强弱特征、BACK 派发与返回确认 |
 | `BlockEngine.java` | 纯 Java 判定逻辑：跳转窗口、系统窗口白名单、授权窗口识别（可单独编译做单元验证） |

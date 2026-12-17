@@ -3,9 +3,11 @@ package com.qingping.clean;
 import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.LongSupplier;
 
-/** 每轮扫描只返回候选位置，不执行手势，不跨轮缓存页面复杂度。 */
+/** 每个会话复用规则与坐标解析结果。页面信息仅限当前轮，绝不缓存系统节点。 */
 final class SplashScanner {
     private static final String[] QUICK = {"跳过", "skip", "关闭"};
     private static final String[] EXTRA = {"跳过", "skip", "关闭", "×", "✕", "close"};
@@ -32,7 +34,31 @@ final class SplashScanner {
     }
 
     private final SplashSession session;
-    private final List<Rule> rules;
+    // 只能在 IPC 之间检查时间，无法中断已在执行的系统调用。
+    static final long FALLBACK_NS = 120_000_000L;
+    private final LongSupplier clock;
+    private long started;
+    private long fallbackNs;
+
+    long fallbackMs() {
+        return fallbackNs / 1_000_000;
+    }
+    private final List<Rule> rules = new ArrayList<>();
+    private final List<PointRule> points = new ArrayList<>();
+    private long imageDelay = Long.MAX_VALUE;
+    private final Rect nodeBounds = new Rect();
+
+    private static final class PointRule {
+        final boolean image;
+        final long delay;
+        final Target target;
+
+        PointRule(boolean image, long delay, int x, int y) {
+            this.image = image;
+            this.delay = delay;
+            this.target = new Target(x, y, null, null, true);
+        }
+    }
     private final int width, height;
     private int nodes, texts;
     private boolean incomplete;
@@ -40,10 +66,49 @@ final class SplashScanner {
     private boolean focused;
 
     SplashScanner(SplashSession session, List<Rule> rules, int width, int height) {
+        this(session, rules, width, height, System::nanoTime);
+    }
+
+    SplashScanner(SplashSession session, List<Rule> source, int width, int height, LongSupplier clock) {
         this.session = session;
-        this.rules = rules;
         this.width = width;
         this.height = height;
+        this.clock = clock;
+        for (Rule rule : source) {
+            if (!rule.matchesPkg(session.pkg)) {
+                continue;
+            }
+            if (rule.type == Rule.TYPE_TEXT || rule.type == Rule.TYPE_ID) {
+                rules.add(rule);
+            } else if (Rule.isCoordinate(rule.type)) {
+                addPoint(rule);
+            }
+        }
+    }
+
+    private void addPoint(Rule rule) {
+        int[] xy = Rule.parseXy(rule.value);
+        if (xy == null) {
+            return;
+        }
+        boolean image = rule.type == Rule.TYPE_IMG_AD_XY;
+        if (image) {
+            if (xy[0] > 1000 || xy[1] > 1000) {
+                return;
+            }
+            imageDelay = Math.min(imageDelay, rule.delayMs);
+            xy[0] = Math.min(width - 1, width * xy[0] / 1000);
+            xy[1] = Math.min(height - 1, height * xy[1] / 1000);
+        }
+        points.add(new PointRule(image, rule.delayMs, xy[0], xy[1]));
+    }
+
+    int visitedNodes() {
+        return nodes;
+    }
+
+    boolean incomplete() {
+        return incomplete;
     }
 
     static boolean inputFocused(AccessibilityNodeInfo root) {
@@ -63,6 +128,9 @@ final class SplashScanner {
     }
 
     Target find(AccessibilityNodeInfo root, long now, Target pending) {
+        nodes = texts = 0;
+        fallbackNs = 0;
+        incomplete = skipText = focused = false;
         // ID 命中必须复查完整 ID。只查快速关键词会把仍在的图标误判为消失。
         Target hit = null;
         if (pending != null && pending.id != null) {
@@ -83,16 +151,15 @@ final class SplashScanner {
             return hit;
         }
         // 只做一遍树遍历。有延迟的图片规则等到可执行时才采样。
-        long earliestImage = Long.MAX_VALUE;
-        for (Rule rule : rules) {
-            if (rule.type == Rule.TYPE_IMG_AD_XY && rule.matchesPkg(session.pkg)) {
-                earliestImage = Math.min(earliestImage, rule.delayMs);
-            }
-        }
-        boolean traversed = (earliestImage == Long.MAX_VALUE || now - session.enter >= earliestImage)
+        boolean traversed = (imageDelay == Long.MAX_VALUE || now - session.enter >= imageDelay)
                 && session.takeFallback(now);
         if (traversed) {
+            started = clock.getAsLong();
             hit = visit(root, 0);
+            fallbackNs = clock.getAsLong() - started;
+            if (fallbackNs >= FALLBACK_NS) {
+                incomplete = true;
+            }
             if (focused) {
                 return null;
             }
@@ -100,31 +167,17 @@ final class SplashScanner {
                 return hit;
             }
         }
-        if (!session.allowsCoordinate() || skipText || incomplete) {
+        if (points.isEmpty() || !session.allowsCoordinate() || skipText || incomplete) {
             return null;
         }
         Rect bounds = new Rect();
         root.getBoundsInScreen(bounds);
         boolean imagePage = traversed && nodes <= 60 && texts <= 8
                 && bounds.width() >= width * 0.85f && bounds.height() >= height * 0.85f;
-        for (Rule rule : rules) {
-            if (!Rule.isCoordinate(rule.type) || !rule.matchesPkg(session.pkg)
-                    || now - session.enter < rule.delayMs) {
-                continue;
-            }
-            int[] xy = Rule.parseXy(rule.value);
-            if (xy == null) {
-                continue;
-            }
-            if (rule.type == Rule.TYPE_IMG_AD_XY) {
-                if (!imagePage || xy[0] > 1000 || xy[1] > 1000) {
-                    continue;
-                }
-                xy[0] = Math.min(width - 1, width * xy[0] / 1000);
-                xy[1] = Math.min(height - 1, height * xy[1] / 1000);
-            }
-            if (bounds.contains(xy[0], xy[1])) {
-                return new Target(xy[0], xy[1], null, null, true);
+        for (PointRule point : points) {
+            if (now - session.enter >= point.delay && (!point.image || imagePage)
+                    && bounds.contains(point.target.x, point.target.y)) {
+                return point.target;
             }
         }
         return null;
@@ -183,7 +236,7 @@ final class SplashScanner {
         if (!node.isVisibleToUser() || !session.pkg.equals(String.valueOf(node.getPackageName()))) {
             return null;
         }
-        Rect r = new Rect();
+        Rect r = nodeBounds;
         node.getBoundsInScreen(r);
         if (r.isEmpty() || r.width() > width * 0.6f || r.height() > height * 0.3f) {
             return null;
@@ -221,7 +274,8 @@ final class SplashScanner {
         }
         int count = node.getChildCount();
         for (int i = 0; i < count && !focused; i++) {
-            if (depth >= 18 || nodes >= (session.special ? 200 : 120)) {
+            if (depth >= 18 || nodes >= (session.special ? 200 : 120)
+                    || clock.getAsLong() - started >= FALLBACK_NS) {
                 incomplete = true;
                 return null;
             }

@@ -89,9 +89,9 @@ public final class RuleStore {
     }
 
     /** 当前启用「专属增强」的包名集合；只对白名单内的应用放宽规则。 */
-    public static Set<String> specialPkgs(Context c) {
+    public static Set<String> specialPkgs(List<Rule> rules) {
         Set<String> out = new HashSet<>();
-        for (Rule r : custom(c)) {
+        for (Rule r : rules) {
             if (r.type == Rule.TYPE_SPECIAL_PKG && Rule.validScope(r.type, r.pkg)) {
                 out.add(r.pkg);
             }

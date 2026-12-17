@@ -7,8 +7,9 @@ import tempfile
 TOOLS = Path(__file__).resolve().parent
 SRC = TOOLS.parent / "app/src/main/java/com/qingping/clean"
 BIN = Path(os.environ["JAVA_HOME"]) / "bin" if os.getenv("JAVA_HOME") else Path()
-CLASSES = ["BlockEngine", "Rule", "RuleMatcher", "SplashSession", "JumpController", "SplashScanner"]
-TESTS = ["BlockEngineTest", "BehaviorTest", "ScannerTest"]
+CLASSES = ["BlockEngine", "Rule", "RuleMatcher", "SplashSession", "JumpController", "SplashScanner",
+           "WindowTracker", "UnlockController"]
+TESTS = ["BlockEngineTest", "BehaviorTest", "ScannerTest", "WindowTest"]
 
 
 def main():

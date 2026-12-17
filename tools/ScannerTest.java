@@ -13,7 +13,7 @@ public final class ScannerTest {
     private static int checks;
 
     private static SplashScanner scanner(SplashSession session) {
-        return new SplashScanner(session, RULES, 1000, 2000);
+        return new SplashScanner(session, RULES, 1000, 2000, () -> 0L);
     }
 
     private static void check(boolean result, String label) {
@@ -72,6 +72,29 @@ public final class ScannerTest {
         check(scanner(session).find(root, 3300, icon) != null && root.reads == 1, "图标仍在，无二次遍历");
         root.children.clear();
         check(scanner(session).find(root, 3600, icon) == null, "图标消失");
+        session = new SplashSession(APP, 1000, false);
+        check(session.nextPollDelay(1000) == 130, "首轮不重复调度");
+        check(session.nextPollDelay(1523) == 127, "跳过逾期轮次");
+        check(session.nextPollDelay(12001) == -1, "普通轮询结束");
+        check(!session.expired(13000) && session.expired(13001), "保留事件补扫窗口");
+        SplashSession special = new SplashSession(BlockEngine.SPECIAL_PKG, 1000, true);
+        check(special.nextPollDelay(23000) == 1000 && special.nextPollDelay(301001) == -1,
+                "专属轮询上限");
+        root.reads = 0;
+        for (int i = 0; i < 50; i++) {
+            root.children.add(new AccessibilityNodeInfo());
+        }
+        long[] clock = {0};
+        SplashScanner slow = new SplashScanner(session, RULES, 1000, 2000, () -> clock[0] += 20000000L);
+        check(slow.find(root, 3100, null) == null && slow.incomplete(), "超时页面不触发坐标");
+        check(root.reads == 5 && slow.visitedNodes() == 6, "超时停止 IPC");
+        root.children.clear();
+        button.text = "Skip 3";
+        root.children.add(button);
+        check(slow.find(root, 3300, null) != null && slow.visitedNodes() == 0 && !slow.incomplete(),
+                "超时后快速查询仍有效");
+        root.children.clear();
+        check(slow.find(root, 3600, null) == null && root.reads == 5, "超时后不重复遍历");
         System.out.println("ScannerTest passed: " + checks);
     }
 }
