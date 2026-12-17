@@ -9,7 +9,8 @@ final class SplashSession {
     final String pkg;
     final long enter;
     final boolean special;
-    long lastScan;
+    private long lastScan = -1;
+    private long retryAfter;
     long confirmedAt;
     // 首轮由事件或 poll() 立即执行。慢查询返回时跳过已过去的轮次，避免排队补扫。
     private static final long[] POLL_MS = {130, 280, 450, 650, 900, 1200, 1600, 2100, 2800,
@@ -62,6 +63,24 @@ final class SplashSession {
         return !special && now - enter > WindowTracker.SPLASH_MS;
     }
 
+    // 事件与主动轮询共用节流。按钮确认不受长驻降频或慢查询退避影响。
+    boolean beginScan(long now) {
+        long age = now - enter;
+        long interval = pending() || age < 3000 ? 120 : age < 12000 ? 240
+                : age < 60000 ? 500 : 800;
+        if ((lastScan >= 0 && now - lastScan < interval) || (!pending() && now < retryAfter)) {
+            return false;
+        }
+        lastScan = now;
+        return true;
+    }
+
+    void endScan(long now) {
+        if (now - lastScan >= 120 && !pending()) {
+            retryAfter = now + 120;
+        }
+    }
+
     long nextPollDelay(long now) {
         if (finished || expired(now)) {
             return -1;
@@ -73,8 +92,15 @@ final class SplashSession {
         if (pollIndex < POLL_MS.length) {
             return POLL_MS[pollIndex++] - elapsed;
         }
-        // 五分钟后转为内容事件驱动，不让后台长时间轮询。
-        return special && elapsed < WindowTracker.SPECIAL_MS ? 1000 : -1;
+        // 一分钟后只响应内容事件。确认中的手势仍需探测，避免静态页面漏记。
+        if (!special) {
+            return -1;
+        }
+        return pending() && !confirmationExpired(now) ? 300 : elapsed < 60_000 ? 1500 : -1;
+    }
+
+    boolean confirmationExpired(long now) {
+        return pending() && now - lastTap >= 3000;
     }
 
     boolean takeFallback(long now) {

@@ -31,7 +31,6 @@ public class ClearScreenService extends AccessibilityService {
     private static final String TAG = "QingPing";
     public static volatile boolean sConnected = false;
 
-    private static final long SCAN_INTERVAL_MS = 120;     // 同一包名两次扫描的最小间隔
     private static final long SKIP_COOLDOWN_MS = 3000;    // 成功点击后的冷却
     private final WindowTracker windows = new WindowTracker();
     private final ScreenReceiver screen = new ScreenReceiver(this::cancelActions, this::probeUnlock);
@@ -65,7 +64,7 @@ public class ClearScreenService extends AccessibilityService {
         updateScreenSize();
         screen.register(this);
         Notify.cancelAlert(this);
-        Notify.refreshGuard(this);
+        StatsRecorder.refresh(this);
         Log.i(TAG, "accessibility service connected, screen " + screenW + "x" + screenH);
     }
 
@@ -466,10 +465,9 @@ public class ClearScreenService extends AccessibilityService {
                     if (isSpecial(current.from)) {
                         startSplashPoll(current.from, now);
                     }
-                    StatsDb.get(this).record(current.from, StatsDb.TYPE_JUMP, "自动返回", current.shot);
+                    StatsRecorder.record(this, current.from, StatsDb.TYPE_JUMP, "自动返回", current.shot);
                     Log.d(TAG, "BACK confirmed " + current.target + " -> " + current.from);
                     hint("已拦截跳转：" + AppLabel.name(this, current.target) + "（" + current.reason + "）");
-                    Notify.refreshGuard(this);
                     return;
                 case CANCEL:
                     finishJump();
@@ -502,15 +500,13 @@ public class ClearScreenService extends AccessibilityService {
 
     private void maybeSkip(String pkg, long now) {
         SplashSession current = session;
+        if (current != null && current.confirmationExpired(now)) {
+            // 失去前台或查询持续不可用时，不能在很久以后把缺失补记为成功。
+            cancelTap(current, pendingButton);
+        }
         if (current == null || !current.pkg.equals(pkg) || !sConnected || screen.screenOff()
                 || windows.protectedWindow() || jump != null || current.busy()
-                || now - current.lastScan < SCAN_INTERVAL_MS
-                || !Prefs.bool(this, Prefs.K_SKIP, true) || !interactive()
                 || (current.confirmedAt != 0 && now - current.confirmedAt < (current.special ? 600 : SKIP_COOLDOWN_MS))) {
-            return;
-        }
-        if (current.special && now - current.enter > WindowTracker.SPECIAL_MS
-                && !current.pending() && now - current.lastScan < 800) {
             return;
         }
         if (current.expired(now)) {
@@ -521,17 +517,30 @@ public class ClearScreenService extends AccessibilityService {
             cancelActions();
             return;
         }
-        current.lastScan = now;
+        if (!Prefs.bool(this, Prefs.K_SKIP, true) || !current.beginScan(now) || !interactive()) {
+            return;
+        }
+        long startNs = System.nanoTime();
+        long rootNs = startNs, focusNs = startNs, resultNs = 0;
+        boolean queried = false;
+        boolean found = false;
         AccessibilityNodeInfo root = null;
         try {
             root = getRootInActiveWindow();
-            if (!usable(root, pkg)) {
+            rootNs = focusNs = System.nanoTime();
+            if (!current.pending() && rootNs - startNs >= SplashScanner.SCAN_NS) {
+                return;
+            }
+            boolean ready = usable(root, pkg);
+            focusNs = System.nanoTime();
+            if (!ready) {
                 current.observe(now, false, false);
                 return;
             }
             SplashScanner.Target hit;
+            queried = true;
             if (pendingButton == null) {
-                hit = scanner.find(root, now);
+                hit = scanner.find(root, now, startNs);
             } else {
                 SplashScanner.Presence status = scanner.recheck(root, now, pendingButton);
                 if (status == SplashScanner.Presence.MOVED || status == SplashScanner.Presence.UNKNOWN) {
@@ -541,9 +550,8 @@ public class ClearScreenService extends AccessibilityService {
                 }
                 hit = status == SplashScanner.Presence.PRESENT ? pendingButton : null;
             }
-            Log.d(TAG, "scan " + pkg + " hit=" + (hit != null) + " cost="
-                    + (SystemClock.elapsedRealtime() - now) + "ms nodes=" + scanner.visitedNodes()
-                    + " fallbackMs=" + scanner.fallbackMs() + " incomplete=" + scanner.incomplete());
+            found = hit != null;
+            resultNs = System.nanoTime();
             if (hit != null && hit.coordinate) {
                 tap(current, root, hit);
                 return;
@@ -554,12 +562,11 @@ public class ClearScreenService extends AccessibilityService {
                     break;
                 case CONFIRM:
                     pendingButton = null;
-                    StatsDb.get(this).record(pkg, StatsDb.TYPE_SKIP,
+                    StatsRecorder.record(this, pkg, StatsDb.TYPE_SKIP,
                             current.special ? "校园广告关闭" : "跳过按钮", current.shot);
                     current.shot = null;
                     Log.d(TAG, "SKIPPED " + pkg + " confirmed");
                     hint((current.special ? "已关闭校园广告：" : "已跳过开屏广告：") + AppLabel.name(this, pkg));
-                    Notify.refreshGuard(this);
                     break;
                 case STOP:
                     current.suppress(pendingButton);
@@ -581,6 +588,19 @@ public class ClearScreenService extends AccessibilityService {
             if (root != null) {
                 root.recycle();
             }
+            long endNs = System.nanoTime();
+            if (resultNs == 0) {
+                resultNs = endNs;
+            }
+            current.endScan(SystemClock.elapsedRealtime());
+            Log.d(TAG, "scan " + pkg + " hit=" + found + " cost=" + (resultNs - startNs) / 1000000
+                    + "ms rootMs=" + (rootNs - startNs) / 1000000
+                    + " focusMs=" + (focusNs - rootNs) / 1000000
+                    + " searchMs=" + (resultNs - focusNs) / 1000000
+                    + " totalMs=" + (endNs - startNs) / 1000000
+                    + (queried && scanner != null ? " queries=" + scanner.queries()
+                    + " nodes=" + scanner.visitedNodes() + " fallbackMs=" + scanner.fallbackMs()
+                    + " incomplete=" + scanner.incomplete() : " skipped=true"));
         }
     }
 
@@ -631,7 +651,7 @@ public class ClearScreenService extends AccessibilityService {
             GestureResultCallback callback = new GestureResultCallback() {
                 @Override
                 public void onCompleted(GestureDescription gesture) {
-                    if (session == current && verifiable) {
+                    if (session == current && verifiable && pendingButton == dispatched) {
                         current.completed(true);
                         pollHandler.removeCallbacks(confirmProbe);
                         pollHandler.postDelayed(confirmProbe, 150);
@@ -640,7 +660,9 @@ public class ClearScreenService extends AccessibilityService {
 
                 @Override
                 public void onCancelled(GestureDescription gesture) {
-                    cancelTap(current, dispatched);
+                    if (pendingButton == dispatched) {
+                        cancelTap(current, dispatched);
+                    }
                 }
             };
             try {

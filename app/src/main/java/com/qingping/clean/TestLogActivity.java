@@ -70,12 +70,13 @@ public class TestLogActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("清空截图与测试日志")
                 .setMessage("会删除本机保存的全部测试截图，并移除明细中的截图关联；按应用统计不受影响。此操作不可恢复。")
-                .setPositiveButton("清空", (d, w) -> {
-                    int n = ShotCapture.clearAll(this);
-                    StatsDb.get(this).clearShots();
+                .setPositiveButton("清空", (d, w) -> StatsRecorder.clearShots(this, n -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     refresh();
                     Toast.makeText(this, "已删除 " + n + " 张截图", Toast.LENGTH_SHORT).show();
-                })
+                }))
                 .setNegativeButton("取消", null)
                 .show();
     }

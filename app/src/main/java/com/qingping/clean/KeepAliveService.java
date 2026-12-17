@@ -62,7 +62,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
                 } else {
                     Notify.warnDisabled(KeepAliveService.this);
                 }
-                Notify.refreshGuard(KeepAliveService.this);
+                StatsRecorder.refresh(KeepAliveService.this);
                 syncSensor();
             } catch (Throwable t) {
                 Log.w(TAG, "tick error", t);

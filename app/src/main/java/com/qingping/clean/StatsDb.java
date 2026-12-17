@@ -90,22 +90,17 @@ public final class StatsDb extends SQLiteOpenHelper {
         }
     }
 
-    /** 一次拦截 = stats 汇总 +1，events 追加一条明细。使用事务保证两者一致。 */
-    public synchronized void record(String pkg, int type) {
-        record(pkg, type, null, null);
-    }
-
     /**
+     * 汇总和明细同一事务写入，使用确认时刻而非后台执行时刻。
      * @param how  拦截方式（跳过按钮 / 图片广告坐标 / 自动返回等）
      * @param shot 测试模式下「点击之前」的截图绝对路径，未开启时为 null
      */
-    public synchronized void record(String pkg, int type, String how, String shot) {
+    synchronized void record(String pkg, int type, String how, String shot, long now) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
         try {
             SQLiteDatabase db = getWritableDatabase();
-            long now = System.currentTimeMillis();
             db.beginTransaction();
             try {
                 db.execSQL("INSERT OR IGNORE INTO stats(pkg, skip, jump, last_ms) VALUES(?, 0, 0, 0)",
@@ -254,7 +249,7 @@ public final class StatsDb extends SQLiteOpenHelper {
         }
     }
 
-    public synchronized void clear() {
+    synchronized boolean clear() {
         try {
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransaction();
@@ -265,8 +260,10 @@ public final class StatsDb extends SQLiteOpenHelper {
             } finally {
                 db.endTransaction();
             }
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "clear failed", e);
+            return false;
         }
     }
 }

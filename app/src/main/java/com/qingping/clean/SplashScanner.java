@@ -40,7 +40,22 @@ final class SplashScanner {
 
     private final SplashSession session;
     // 只能在 IPC 之间检查时间，无法中断已在执行的系统调用。
-    static final long FALLBACK_NS = 120_000_000L;
+    static final long SCAN_NS = 120_000_000L;
+    private long scanStart;
+    private int nextKey;
+    private int queries;
+
+    int queries() {
+        return queries;
+    }
+
+    private boolean exhausted() {
+        if (clock.getAsLong() - scanStart >= SCAN_NS) {
+            incomplete = true;
+            return true;
+        }
+        return false;
+    }
     private final LongSupplier clock;
     private long started;
     private long fallbackNs;
@@ -106,6 +121,10 @@ final class SplashScanner {
             if (elapsed < d.delay) {
                 continue;
             }
+            if (exhausted()) {
+                return null;
+            }
+            queries++;
             deferred.remove(i);
             Target hit = d.id != null ? first(root.findAccessibilityNodeInfosByViewId(d.id), null)
                     : first(root.findAccessibilityNodeInfosByText(d.keyword), d.keyword);
@@ -243,7 +262,7 @@ final class SplashScanner {
 
     private void reset(long now) {
         elapsed = now - session.enter;
-        nodes = texts = 0;
+        nodes = texts = queries = 0;
         fallbackNs = 0;
         incomplete = skipText = focused = false;
     }
@@ -265,21 +284,39 @@ final class SplashScanner {
     }
 
     Target find(AccessibilityNodeInfo root, long now) {
+        return find(root, now, clock.getAsLong());
+    }
+
+    Target find(AccessibilityNodeInfo root, long now, long startNs) {
         reset(now);
+        scanStart = startNs;
         Target hit;
-        for (String key : session.special ? EXTRA : QUICK) {
+        String[] keys = session.special ? EXTRA : QUICK;
+        for (int i = 0; i < keys.length; i++) {
+            if (exhausted()) {
+                return null;
+            }
+            String key = keys[nextKey];
+            nextKey = (nextKey + 1) % keys.length;
+            queries++;
             hit = first(root.findAccessibilityNodeInfosByText(key), key);
             if (hit != null) {
+                nextKey = 0;
                 return hit;
             }
         }
+        nextKey = 0;
         hit = dueTarget(root);
-        if (hit != null) {
+        if (hit != null || exhausted()) {
             return hit;
         }
         // 迟到的悬浮广告继续按 ID 定向查询，不重复遍历整棵树。
         if (session.takeCampusQuery(now)) {
             for (String id : CAMPUS_CLOSE_IDS) {
+                if (exhausted()) {
+                    return null;
+                }
+                queries++;
                 hit = first(root.findAccessibilityNodeInfosByViewId(id), null);
                 if (hit != null) {
                     return hit;
@@ -287,13 +324,16 @@ final class SplashScanner {
             }
         }
         // 只做一遍树遍历。有延迟的图片规则等到可执行时才采样。
+        if (exhausted()) {
+            return null;
+        }
         boolean traversed = (imageDelay == Long.MAX_VALUE || now - session.enter >= imageDelay)
                 && session.takeFallback(now);
         if (traversed) {
             started = clock.getAsLong();
             hit = visit(root, 0);
             fallbackNs = clock.getAsLong() - started;
-            if (fallbackNs >= FALLBACK_NS) {
+            if (started + fallbackNs - scanStart >= SCAN_NS) {
                 incomplete = true;
             }
             if (focused) {
@@ -333,12 +373,14 @@ final class SplashScanner {
 
     private Target lookup(AccessibilityNodeInfo root, Target target) {
         if (target.id != null) {
+            queries++;
             Target byId = first(root.findAccessibilityNodeInfosByViewId(target.id), null);
             if (byId != null && target.sameButton(byId)) {
                 return new Target(byId.x, byId.y, byId.id, target.keyword, false);
             }
         }
         if (target.keyword != null && !target.keyword.isEmpty()) {
+            queries++;
             Target byText = first(root.findAccessibilityNodeInfosByText(target.keyword), target.keyword);
             return byText != null && target.sameButton(byText) ? byText : null;
         }
@@ -455,8 +497,7 @@ final class SplashScanner {
         }
         int count = node.getChildCount();
         for (int i = 0; i < count && !focused; i++) {
-            if (depth >= 18 || nodes >= 120
-                    || clock.getAsLong() - started >= FALLBACK_NS) {
+            if (depth >= 18 || nodes >= 120 || exhausted()) {
                 incomplete = true;
                 return null;
             }

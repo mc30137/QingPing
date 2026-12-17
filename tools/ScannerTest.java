@@ -168,7 +168,44 @@ public final class ScannerTest {
         check(normal.recheck(root, 1800, skip) == SplashScanner.Presence.ABSENT, "确认状态不串轮次");
     }
 
+    private static void budget() {
+        SplashSession s = new SplashSession(APP, 1000, false);
+        check(s.beginScan(1000) && !s.beginScan(1119) && s.beginScan(1120), "开屏首段节流");
+        s.endScan(1700);
+        check(!s.beginScan(1819) && s.beginScan(1820), "慢查询后不立即补扫");
+        check(s.beginScan(4100) && !s.beginScan(4300), "后段事件降频");
+        s.dispatched(4100, false);
+        s.completed(true);
+        check(s.beginScan(4300), "确认不受后段降频影响");
+        s = new SplashSession(Rule.SPECIAL_PKG, 1000, true);
+        check(s.nextPollDelay(61000) == -1 && s.beginScan(61000)
+                && !s.beginScan(61799) && s.beginScan(61800), "长驻只响应限频事件");
+        s.dispatched(61800, false);
+        check(s.nextPollDelay(62000) == 300, "长驻确认继续调度");
+        check(s.confirmationExpired(64800) && s.nextPollDelay(64800) == -1,
+                "确认超时不无限唤醒或补记");
+
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+        b.w = b.h = 60;
+        b.text = "Skip 3";
+        root.children.add(b);
+        long[] clock = {0};
+        SplashScanner sc = new SplashScanner(new SplashSession(APP, 1000, false),
+                RULES, 1000, 2000, () -> clock[0] += 70000000L);
+        check(sc.find(root, 3100) == null && sc.incomplete() && sc.queries() == 1
+                && root.reads == 0, "预算不足不点坐标，也不消耗兜底");
+        check(sc.find(root, 3500) != null && sc.queries() == 1, "下一轮从英文关键词继续");
+        root.children.clear();
+        SplashSession next = new SplashSession(APP, 1000, false);
+        sc = new SplashScanner(next, RULES, 1000, 2000, () -> 150000000L);
+        check(sc.find(root, 3100, 0) == null && sc.queries() == 0 && sc.incomplete(),
+                "窗口和焦点耗尽预算时不追加 IPC");
+        check(sc.find(root, 3500).coordinate, "预算恢复后仍可完整采样");
+    }
+
     public static void main(String[] args) {
+        budget();
         regression117();
         campus();
         SplashSession session = new SplashSession(APP, 1000, false);
@@ -225,14 +262,14 @@ public final class ScannerTest {
         check(session.nextPollDelay(12001) == -1, "普通轮询结束");
         check(!session.expired(13000) && session.expired(13001), "保留事件补扫窗口");
         SplashSession special = new SplashSession(BlockEngine.SPECIAL_PKG, 1000, true);
-        check(special.nextPollDelay(23000) == 1000 && special.nextPollDelay(301001) == -1,
+        check(special.nextPollDelay(23000) == 1500 && special.nextPollDelay(61000) == -1,
                 "专属轮询上限");
         root.reads = 0;
         for (int i = 0; i < 50; i++) {
             root.children.add(new AccessibilityNodeInfo());
         }
         long[] clock = {0};
-        SplashScanner slow = new SplashScanner(session, RULES, 1000, 2000, () -> clock[0] += 20000000L);
+        SplashScanner slow = new SplashScanner(session, RULES, 1000, 2000, () -> clock[0] += 10000000L);
         check(slow.find(root, 3100) == null && slow.incomplete(), "超时页面不触发坐标");
         check(root.reads == 5 && slow.visitedNodes() == 6, "超时停止 IPC");
         root.children.clear();

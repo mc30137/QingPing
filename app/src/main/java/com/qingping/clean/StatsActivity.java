@@ -73,12 +73,13 @@ public class StatsActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("清空统计")
                 .setMessage("会删除全部按应用汇总与最近拦截明细，且不可恢复。继续吗？")
-                .setPositiveButton("清空", (d, w) -> {
-                    StatsDb.get(this).clear();
-                    Notify.refreshGuard(this);
+                .setPositiveButton("清空", (d, w) -> StatsRecorder.clear(this, success -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     refresh();
-                    Toast.makeText(this, "统计已清空", Toast.LENGTH_SHORT).show();
-                })
+                    Toast.makeText(this, success ? "统计已清空" : "清空统计失败", Toast.LENGTH_SHORT).show();
+                }))
                 .setNegativeButton("取消", null)
                 .show();
     }
