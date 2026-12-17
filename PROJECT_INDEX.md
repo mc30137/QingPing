@@ -13,7 +13,7 @@
 | 熄屏、热启动、重复补扫 | [解锁](docs/contracts/unlock.md) | ScreenReceiver → UnlockController → probeForeground | WindowTest、SplashControllerTest |
 | 校园悬浮广告、白名单隔离 | [校园](docs/contracts/campus.md) | SplashPolicy.forPackage → CampusAdPolicy.matchDelay | ScannerTest、SplashControllerTest |
 | 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleStore → SplashScanner → RuleMatcher | BehaviorTest、ScannerTest |
-| 统计、截图、通知、导出 | [存储](docs/contracts/storage.md) | StatsRecorder、StatsDb、ShotCapture、StatsActivity、TestLogActivity | 控制器回归及真机核账 |
+| 统计、截图、通知、导出 | [存储](docs/contracts/storage.md) | StatsRecorder → StatsDb → StatsActivity，ShotCapture → TestLogActivity → ShotLoader | StorageTest、控制器回归及真机核账 |
 | 编译、安装、真机、守护 | [测试](docs/contracts/testing.md) | install-apk.ps1、KeepAliveService、BootReceiver、AccessibilityUtil | 工程自检、构建、设备日志 |
 
 界面入口为 MainActivity 和 [布局目录](app/src/main/res/layout/)。权限在 [Manifest](app/src/main/AndroidManifest.xml) 和 [无障碍配置](app/src/main/res/xml/accessibility_config.xml)，版本以 [app/build.gradle](app/build.gradle) 为准。

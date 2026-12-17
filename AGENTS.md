@@ -10,7 +10,7 @@
 
 ## 项目概览
 
-包名 `com.qingping.clean`，当前版本 v1.20（versionCode 21）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
+包名 `com.qingping.clean`，当前版本 v1.21（versionCode 22）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
 
 ## 环境与命令（Windows）
 
@@ -23,7 +23,7 @@
 必跑命令（改完代码后）：
 
 ```
-python tools/verify_project.py                       # 工程一致性 + Java 语法自检，当前 141/141
+python tools/verify_project.py                       # 工程一致性 + Java 语法自检
 .\gradlew assembleDebug --no-daemon --console=plain   # 编译 debug APK
 ```
 
@@ -52,9 +52,9 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 | `RuleMatcher.java` / `JumpController.java` / `JumpCoordinator.java` | 控件强弱特征、BACK 派发、返回轮询协调与失败/超时/人工介入恢复 |
 | `BlockEngine.java` / `JumpState.java` | 纯 Java 无状态跳转判定逻辑与包级交互/冷却/放弃状态（可单独编译做单元验证） |
 | `RuleStore.java` / `Rule.java` | 内置规则 + 自定义规则 + 两类包名白名单（图片广告坐标、应用专属增强） |
-| `StatsDb.java` | SQLite：`stats` 按包汇总 + `events` 明细（含 `how` / `shot` 列，DB v2） |
+| `StatsDb.java` | SQLite v3，按包汇总、按日计数、最近 500 条明细 |
 | `StatsRecorder.java` | 串行处理统计写入、清空和守护通知刷新 |
-| `ShotCapture.java` / `TestLogActivity.java` | 测试模式截屏与日志页 |
+| `ShotCapture.java` / `ShotLoader.java` / `TestLogActivity.java` | 测试模式截屏、后台解码与日志页 |
 | `KeepAliveService.java` / `BootReceiver.java` | 前台守护、电池白名单、厂商自启动、开机广播、每分钟巡检 |
 | `MainActivity.java` / `StatsActivity.java` / `RulesActivity.java` | 主界面、统计、规则管理 |
 
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 
 ## 调试
 
-真机测试前弹窗提醒用户解锁，说明将操作哪些应用。保留手机自动熄屏，重新锁屏后再提醒。详见 [测试契约](docs/contracts/testing.md)。
+真机测试前用当前 Agent 宿主应用自带的交互弹窗提醒用户解锁，说明将操作哪些应用。在 Codex 中使用 Codex 弹窗，勿调用 Windows 系统弹窗。保留手机自动熄屏，重新锁屏后再提醒。详见 [测试契约](docs/contracts/testing.md)。
 
 ```
 adb logcat -s QingPing:V                                  # 扫描/命中/跳转/解锁链路日志

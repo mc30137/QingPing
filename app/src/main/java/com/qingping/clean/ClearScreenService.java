@@ -29,8 +29,12 @@ import java.util.function.Consumer;
 public class ClearScreenService extends AccessibilityService
         implements SplashController.Host, JumpCoordinator.Host {
     private static final String TAG = "QingPing";
-    public static volatile boolean sConnected = false;
+    // 连接和解绑由主线程串行处理。旧实例不能替新实例报告断开。
     private static volatile ClearScreenService sInstance;
+
+    static boolean isConnected() {
+        return sInstance != null;
+    }
 
     private final WindowTracker windows = new WindowTracker();
     private final ScreenReceiver screen = new ScreenReceiver(this::cancelActions, this::probeUnlock);
@@ -43,7 +47,7 @@ public class ClearScreenService extends AccessibilityService
     private final JumpCoordinator jump = new JumpCoordinator(
             this, windows.jumpState(), mainHandler, SystemClock::elapsedRealtime);
     private final SharedPreferences.OnSharedPreferenceChangeListener ruleListener = (prefs, key) -> {
-        if (!sConnected) {
+        if (sInstance != this) {
             return;
         }
         if (Prefs.K_SKIP.equals(key) && !prefs.getBoolean(key, true)) {
@@ -58,7 +62,6 @@ public class ClearScreenService extends AccessibilityService
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        sConnected = true;
         sInstance = this;
         shotCapture = new ShotCapture(this);
         RuleStore.ensureDefaultImageAdRule(this);
@@ -100,22 +103,24 @@ public class ClearScreenService extends AccessibilityService
         jump.cancel();
     }
 
-    @Override
-    public boolean onUnbind(Intent intent) {
+    private void disconnect() {
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
-        sConnected = false;
         if (sInstance == this) {
             sInstance = null;
         }
         cancelActions();
+        mainHandler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        disconnect();
         screen.clear();
-        // 延迟确认：系统重绑服务时会短暂 unbind，避免误报
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (!sConnected) {
-                    Notify.warnDisabled(getApplicationContext());
-                }
+        // 独立于本实例的任务队列，销毁后仍能检查重绑结果。
+        Context app = getApplicationContext();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!isConnected()) {
+                Notify.warnDisabled(app);
             }
         }, 8000);
         return super.onUnbind(intent);
@@ -123,13 +128,7 @@ public class ClearScreenService extends AccessibilityService
 
     @Override
     public void onDestroy() {
-        Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
-        sConnected = false;
-        if (sInstance == this) {
-            sInstance = null;
-        }
-        cancelActions();
-        mainHandler.removeCallbacksAndMessages(null);
+        disconnect();
         screen.close(this);
         super.onDestroy();
     }
@@ -141,7 +140,7 @@ public class ClearScreenService extends AccessibilityService
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null) {
+        if (sInstance != this || event == null) {
             return;
         }
         final int type = event.getEventType();
@@ -240,7 +239,7 @@ public class ClearScreenService extends AccessibilityService
     }
 
     private boolean probeUnlock() {
-        if (!sConnected || !interactive() || jump.isActive()) {
+        if (sInstance != this || !interactive() || jump.isActive()) {
             Log.d(TAG, "unlock waiting for interactive window");
             return false;
         }
@@ -306,7 +305,7 @@ public class ClearScreenService extends AccessibilityService
     private final Runnable campusCheck = () -> {
         String target = pendingCampusTarget;
         pendingCampusTarget = null;
-        if (target == null || !sConnected || jump.isActive() || !interactive()
+        if (target == null || sInstance != this || jump.isActive() || !interactive()
                 || !windows.campusTarget(target) || !isSpecial(BlockEngine.SPECIAL_PKG)) {
             return;
         }
@@ -400,14 +399,14 @@ public class ClearScreenService extends AccessibilityService
     }
 
     private void applyShake(long now) {
-        if (sConnected && !screen.screenOff() && interactive()) {
+        if (sInstance == this && interactive()) {
             windows.onShake(now);
         }
     }
 
     @Override
     public boolean canActJump() {
-        return sConnected && interactive() && !windows.protectedWindow()
+        return sInstance == this && interactive() && !windows.protectedWindow()
                 && Prefs.bool(this, Prefs.K_JUMP, true);
     }
 
@@ -427,7 +426,7 @@ public class ClearScreenService extends AccessibilityService
 
     @Override
     public boolean canScan() {
-        return sConnected && !jump.isActive() && !windows.protectedWindow()
+        return sInstance == this && !jump.isActive() && !windows.protectedWindow()
                 && Prefs.bool(this, Prefs.K_SKIP, true) && interactive();
     }
 

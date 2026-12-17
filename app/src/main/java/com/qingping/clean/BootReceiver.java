@@ -3,7 +3,6 @@ package com.qingping.clean;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.util.Log;
 
 /** 开机 / 快速启动 / 应用更新后拉起守护服务。BOOT_COMPLETED 属于允许启动前台服务的豁免场景。 */
@@ -20,11 +19,7 @@ public class BootReceiver extends BroadcastReceiver {
         Context app = c.getApplicationContext();
         try {
             Intent i = new Intent(app, KeepAliveService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                app.startForegroundService(i);
-            } else {
-                app.startService(i);
-            }
+            app.startForegroundService(i);
         } catch (Throwable t) {
             Log.e(TAG, "start guard service failed: " + t);
         }

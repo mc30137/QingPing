@@ -25,6 +25,15 @@ public class BlockEngineTest {
     public static void main(String[] args) {
         System.out.println("=== BlockEngine Unit Tests ===");
         long now = 1000000L;
+        java.util.Locale original = java.util.Locale.getDefault();
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+            assertEquals("土耳其语环境仍豁免系统界面", true, BlockEngine.isExcluded("com.example.SystemUI"));
+            assertEquals("系统安装器不作为市场目标", false,
+                    BlockEngine.isAlwaysJumpTarget("com.example.PackageInstaller.market"));
+        } finally {
+            java.util.Locale.setDefault(original);
+        }
 
         // 用例 1: 百度网盘开屏期 gap=2925 手持微动跳淘宝 -> 拦截
         JumpState state = resetState();

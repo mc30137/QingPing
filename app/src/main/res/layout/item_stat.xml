@@ -14,7 +14,7 @@
         android:id="@+id/iv_stat_icon"
         android:layout_width="42dp"
         android:layout_height="42dp"
-        android:contentDescription="应用图标"
+        android:contentDescription="@string/app_icon"
         android:scaleType="fitCenter" />
 
     <LinearLayout
@@ -30,7 +30,6 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="应用"
             android:textColor="@color/text"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -43,7 +42,6 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="包名"
             android:textColor="@color/sub"
             android:textSize="11sp" />
 
@@ -52,7 +50,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="详情"
             android:textColor="@color/sub"
             android:textSize="12sp" />
     </LinearLayout>
@@ -69,7 +66,6 @@
         android:paddingTop="6dp"
         android:paddingEnd="10dp"
         android:paddingBottom="6dp"
-        android:text="0"
         android:textColor="@color/primary"
         android:textSize="18sp"
         android:textStyle="bold" />

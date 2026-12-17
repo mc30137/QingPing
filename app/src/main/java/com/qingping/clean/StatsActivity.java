@@ -61,9 +61,8 @@ public class StatsActivity extends Activity {
         List<StatsDb.Row> rows = StatsDb.get(this).queryAll(byCount);
         adapter.setRows(rows);
         int[] t = StatsDb.get(this).totals();
-        tvSummary.setText("累计跳过 " + t[0] + " 次 · 拦截跳转 " + t[1] + " 次 · 涉及 " + t[2] + " 个应用"
-                + "\n今日拦截 " + StatsDb.get(this).todayTotal() + " 次 · 当前按"
-                + (byCount ? "次数" : "最近时间") + "排序");
+        tvSummary.setText(getString(R.string.stats_summary, t[0], t[1], t[2],
+                StatsDb.get(this).todayTotal(), getString(byCount ? R.string.sort_count : R.string.sort_time)));
         boolean empty = rows.isEmpty();
         tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         lv.setVisibility(empty ? View.GONE : View.VISIBLE);
@@ -71,8 +70,8 @@ public class StatsActivity extends Activity {
 
     private void confirmClear() {
         new AlertDialog.Builder(this)
-                .setTitle("清空统计")
-                .setMessage("会删除全部按应用汇总与最近拦截明细，且不可恢复。继续吗？")
+                .setTitle(R.string.stats_clear)
+                .setMessage(R.string.stats_clear_message)
                 .setPositiveButton("清空", (d, w) -> StatsRecorder.clear(this, success -> {
                     if (isFinishing() || isDestroyed()) {
                         return;
@@ -88,7 +87,7 @@ public class StatsActivity extends Activity {
         try {
             File dir = getExternalFilesDir(null);
             if (dir == null) {
-                Toast.makeText(this, "外部存储不可用", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.storage_unavailable, Toast.LENGTH_SHORT).show();
                 return;
             }
             File out = new File(dir, "qingping_stats.csv");
@@ -157,7 +156,7 @@ public class StatsActivity extends Activity {
             ((TextView) v.findViewById(R.id.tv_stat_count)).setText(String.valueOf(r.total));
             String when = r.lastMs > 0 ? shortFmt.format(new Date(r.lastMs)) : "—";
             ((TextView) v.findViewById(R.id.tv_stat_detail))
-                    .setText("跳过 " + r.skip + " · 跳转 " + r.jump + " · 最近 " + when);
+                    .setText(getString(R.string.stats_detail, r.skip, r.jump, when));
             return v;
         }
     }

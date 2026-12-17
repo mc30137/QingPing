@@ -6,7 +6,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 
 public final class Notify {
     public static final int ID_GUARD = 1001;
@@ -18,9 +17,6 @@ public final class Notify {
     }
 
     public static void ensureChannels(Context c) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
         try {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             if (nm == null) {
@@ -42,19 +38,14 @@ public final class Notify {
 
     private static PendingIntent contentIntent(Context c) {
         Intent i = new Intent(c, MainActivity.class);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getActivity(c, 1, i, flags);
     }
 
     public static Notification guard(Context c) {
         ensureChannels(c);
         int[] t = StatsDb.get(c).totals();
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(c, CH_GUARD)
-                : new Notification.Builder(c);
+        Notification.Builder b = new Notification.Builder(c, CH_GUARD);
         b.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("清屏正在守护")
                 .setContentText("已跳过 " + t[0] + " 次开屏广告 · 拦截跳转 " + t[1] + " 次")
@@ -78,9 +69,7 @@ public final class Notify {
 
     public static void warnDisabled(Context c) {
         ensureChannels(c);
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(c, CH_ALERT)
-                : new Notification.Builder(c);
+        Notification.Builder b = new Notification.Builder(c, CH_ALERT);
         b.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("清屏需要重新开启")
                 .setContentText("无障碍服务已被系统关闭，点此前往设置")

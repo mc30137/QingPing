@@ -86,14 +86,14 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | `RuleMatcher.java` / `JumpController.java` | 控件匹配、跨包返回与结果确认 |
 | `BlockEngine.java` | 纯 Java 跳转判定（排除用户主动点击、系统窗口、冷却） |
 | `Rule.java` / `RuleStore.java` | 文字正则 / 控件 ID 片段 / 绝对坐标 / 图片广告千分比坐标 / 应用专属增强白名单，内置 + 自定义 |
-| `StatsRecorder.java` / `StatsDb.java` | 后台队列、按包名汇总表 + 最近 500 条明细（含拦截方式与截图路径），事务写入 |
+| `StatsRecorder.java` / `StatsDb.java` | 后台队列、按包累计、按日计数与最近 500 条明细，事务写入 |
 | `ShotCapture.java` | 测试模式截屏：确定性路径、异步保存 JPEG、最多保留 60 张、清空 |
 | `KeepAliveService.java` | 前台服务、传感器、状态巡检、划掉任务后的重启尝试 |
 | `BootReceiver.java` | 开机 / 更新自启 |
 | `MainActivity.java` | 服务状态、拦截与诊断开关、权限引导 |
 | `StatsActivity.java` | 按 APP 统计列表、排序、清空、导出 CSV |
 | `RulesActivity.java` | 规则查看 / 添加 / 删除 |
-| `TestLogActivity.java` | 测试日志：截图记录列表、缩略图、大图查看、清空 |
+| `TestLogActivity.java` / `ShotLoader.java` | 测试日志、后台解码、缩略图缓存、大图查看、清空 |
 | `AccessibilityUtil.java` / `VendorSettings.java` | 无障碍状态检查、厂商自启动页跳转 |
 | `tools/verify_project.py` | 离线一致性自检脚本 |
 
@@ -309,7 +309,7 @@ match text=Skip 3 clickable=true  bounds=Rect(1028,2911 - 1384,3089)       # 屏
 
 **边界说明**：日志里 `跳过 05`→`跳过 03` 的倒计时说明广告 SDK 通常在开屏后 1–3 秒才把「跳过」节点放进控件树，这段时间没有任何可点的目标。v1.7 消除了清屏自身造成的额外等待，但**无法让广告提前渲染出按钮**。若想在这段空窗期就点右上角，只能加坐标规则（会像 v1.2 之前那样在 QQ / 微信误触，用户已明确否决），或在「管理拦截规则」里为百度网盘单独配一条带延迟的坐标规则——代价是某次启动没有广告时可能误点主界面右上角，需自行权衡。
 
-**排查提示**：覆盖安装后系统可能保留旧的绑定状态，服务进程内 `sConnected=false` 会导致「Bound services 有内容但一条扫描日志都没有」。用 `adb shell settings delete secure enabled_accessibility_services` 再 `settings put secure enabled_accessibility_services com.qingping.clean/com.qingping.clean.ClearScreenService` 彻底重绑，看到 `accessibility service connected` 日志即恢复。另外真机验证时注意保持屏幕唤醒，息屏（Doze）会让测试结果失真。
+**排查提示**：覆盖安装后若系统显示已绑定却没有扫描日志，检查清屏主界面运行状态和 `accessibility service connected` 日志。必要时在系统设置中只关闭再开启清屏的无障碍服务，保留其他服务和自动熄屏设置。
 
 ### v1.8 重做：真正的根因是控件树遍历太慢
 
@@ -547,6 +547,13 @@ v1.4 的四层防误触（聚焦输入框探测、完全匹配文字正则、位
 - 主动轮询结束后，已完成的手势仍可在本次派发后的 3 秒内复查。关闭动画未结束或暂时取不到窗口时继续等待，确认、取消或超时后停止。不可验证的坐标手势不重试、不统计。
 - `SplashPolicy` 默认使用通用规则。仅白名单开启且包名准确匹配时使用 `CampusAdPolicy`，集中维护关闭控件 ID、广告上下文和长驻频率。跨包标签不能作为关闭证据，已知广告图片、容器和横幅本身不可点。跨应用跳转判定保持 v1.18 行为。
 - `py tools/test_behavior.py` 包含虚拟时钟下的开屏控制器联测，覆盖同包重开、旧回调、授权和锁屏、手势拒绝、确认超时、规则重载和解锁去重。
+
+### v1.21（versionCode 22）今日计数与测试日志
+
+- SQLite v3 单独记录每日拦截总数。一天内超过 500 次时，今日计数仍继续增长。明细和 CSV 仍限最近 500 条。清空统计会同时清除按应用汇总、每日计数与明细。只清空测试截图和日志时保留拦截计数。
+- 新记录按确认时手机所在时区的日期归账。升级时保留原有汇总与明细，从现有明细回填昨天和今天。旧版本已裁掉的明细无法恢复日期，升级当天可能仍有少计。
+- 缩略图和大图在后台读取和解码。列表复用行时取消旧请求，刷新列表会清空缩略图缓存并重新读取文件。缺失或无法解码的截图会标为不可用。
+- [存储回归](docs/contracts/storage.md)使用隔离数据库和合成图片，可在 Android 设备上验证升级、裁剪、回滚和图片加载，无需覆盖安装。
 
 ### 在别的机器上手动搭建
 

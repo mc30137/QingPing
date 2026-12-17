@@ -2,6 +2,7 @@ package com.qingping.clean;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -109,7 +110,7 @@ public final class BlockEngine {
                 || "com.qingping.clean".equals(pkg)) {
             return true;
         }
-        String p = pkg.toLowerCase();
+        String p = pkg.toLowerCase(Locale.ROOT);
         return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher")
                 || p.startsWith("com.google.android.gms") || p.startsWith("com.google.android.gsf")
                 || p.contains("permissioncontroller") || p.contains("credentialmanager")
@@ -125,7 +126,7 @@ public final class BlockEngine {
     /** 桌面是一次新的启动入口。系统组件和支付回跳仍沿用原来的保护。 */
     static boolean isLauncher(String pkg) {
         return pkg != null && ("com.miui.home".equals(pkg)
-                || pkg.toLowerCase(java.util.Locale.ROOT).contains("launcher"));
+                || pkg.toLowerCase(Locale.ROOT).contains("launcher"));
     }
 
     static boolean isCallerReturn(String from, String to, String previous, long elapsed) {
@@ -202,7 +203,7 @@ public final class BlockEngine {
         if (ALWAYS_JUMP_TARGETS.contains(pkg)) {
             return true;
         }
-        String p = pkg.toLowerCase();
+        String p = pkg.toLowerCase(Locale.ROOT);
         return p.contains("appmarket") || p.contains("appstore")
                 || p.endsWith(".market") || p.contains("downloader")
                 || p.contains("fastapp");

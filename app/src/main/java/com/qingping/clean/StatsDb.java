@@ -3,12 +3,15 @@ package com.qingping.clean;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Log;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.List;
 
 /** 按包名统计拦截次数，全部存本机 SQLite；明细只保留最近 500 条。 */
@@ -18,7 +21,7 @@ public final class StatsDb extends SQLiteOpenHelper {
 
     private static final String TAG = "QingPing";
     private static final String DB_NAME = "qingping_stats.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
     private static volatile StatsDb sInstance;
 
     public static class Row {
@@ -73,21 +76,49 @@ public final class StatsDb extends SQLiteOpenHelper {
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT, pkg TEXT, type INTEGER, at_ms INTEGER, "
                 + "how TEXT, shot TEXT)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_events_time ON events(at_ms)");
+        createDailyStats(db);
+    }
+
+    private static void createDailyStats(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE daily_stats (day INTEGER PRIMARY KEY, total INTEGER NOT NULL)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion < 2) {
-            // 旧库保留全部统计与明细，只补两列
-            try {
-                db.execSQL("ALTER TABLE events ADD COLUMN how TEXT");
-            } catch (Exception ignored) {
+        if (oldVersion < 3) {
+            // v1 → v2 曾忽略 ALTER 失败，两种旧库都检查缺列。
+            boolean addHow, addShot;
+            try (Cursor c = db.rawQuery("SELECT * FROM events LIMIT 0", null)) {
+                addHow = c.getColumnIndex("how") < 0;
+                addShot = c.getColumnIndex("shot") < 0;
             }
-            try {
+            if (addHow) {
+                db.execSQL("ALTER TABLE events ADD COLUMN how TEXT");
+            }
+            if (addShot) {
                 db.execSQL("ALTER TABLE events ADD COLUMN shot TEXT");
-            } catch (Exception ignored) {
+            }
+            createDailyStats(db);
+            // 旧版已裁掉的明细无法还原日期，不能把累计值算到今天。
+            ZoneId zone = ZoneId.systemDefault();
+            LocalDate today = LocalDate.now(zone);
+            for (LocalDate day : new LocalDate[]{today.minusDays(1), today}) {
+                db.execSQL("INSERT INTO daily_stats(day, total) SELECT ?, COUNT(*) FROM events "
+                                + "WHERE at_ms >= ? AND at_ms < ?",
+                        new Object[]{day.toEpochDay(), day.atStartOfDay(zone).toInstant().toEpochMilli(),
+                                day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()});
             }
         }
+    }
+
+    private static long localDay(long atMs, ZoneId zone) {
+        return Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate().toEpochDay();
+    }
+
+    private static void trimDailyStats(SQLiteDatabase db) {
+        // 保留昨天，允许跨午夜入队及切换时区回到前一天。
+        db.execSQL("DELETE FROM daily_stats WHERE day < ?",
+                new Object[]{LocalDate.now().minusDays(1).toEpochDay()});
     }
 
     /**
@@ -95,7 +126,7 @@ public final class StatsDb extends SQLiteOpenHelper {
      * @param how  拦截方式（跳过按钮 / 图片广告坐标 / 自动返回等）
      * @param shot 测试模式下「点击之前」的截图绝对路径，未开启时为 null
      */
-    synchronized void record(String pkg, int type, String how, String shot, long now) {
+    synchronized void record(String pkg, int type, String how, String shot, long now, ZoneId zone) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
@@ -108,6 +139,10 @@ public final class StatsDb extends SQLiteOpenHelper {
                 String col = type == TYPE_JUMP ? "jump" : "skip";
                 db.execSQL("UPDATE stats SET " + col + " = " + col + " + 1, last_ms = ? WHERE pkg = ?",
                         new Object[]{now, pkg});
+                Object[] day = {localDay(now, zone)};
+                db.execSQL("INSERT OR IGNORE INTO daily_stats(day, total) VALUES(?, 0)", day);
+                db.execSQL("UPDATE daily_stats SET total = total + 1 WHERE day = ?", day);
+                trimDailyStats(db);
                 ContentValues cv = new ContentValues();
                 cv.put("pkg", pkg);
                 cv.put("type", type);
@@ -170,25 +205,9 @@ public final class StatsDb extends SQLiteOpenHelper {
     }
 
     public synchronized int todayTotal() {
-        Calendar cal = Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY, 0);
-        cal.set(Calendar.MINUTE, 0);
-        cal.set(Calendar.SECOND, 0);
-        cal.set(Calendar.MILLISECOND, 0);
-        Cursor c = getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM events WHERE at_ms >= ?",
-                new String[]{String.valueOf(cal.getTimeInMillis())});
-        int n = 0;
-        if (c != null) {
-            try {
-                if (c.moveToFirst()) {
-                    n = c.getInt(0);
-                }
-            } finally {
-                c.close();
-            }
-        }
-        return n;
+        return (int) DatabaseUtils.longForQuery(getReadableDatabase(),
+                "SELECT COALESCE(SUM(total), 0) FROM daily_stats WHERE day = ?",
+                new String[]{Long.toString(LocalDate.now().toEpochDay())});
     }
 
     public synchronized List<Event> allEvents() {
@@ -255,6 +274,7 @@ public final class StatsDb extends SQLiteOpenHelper {
             db.beginTransaction();
             try {
                 db.execSQL("DELETE FROM stats");
+                db.execSQL("DELETE FROM daily_stats");
                 db.execSQL("DELETE FROM events");
                 db.setTransactionSuccessful();
             } finally {

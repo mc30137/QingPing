@@ -107,15 +107,14 @@ public class MainActivity extends Activity {
         binding = true;
         boolean enabled = AccessibilityUtil.isEnabled(this);
         if (enabled) {
-            tvService.setText(ClearScreenService.sConnected ? "运行中" : "已授权 · 等待服务连接");
+            boolean connected = ClearScreenService.isConnected();
+            tvService.setText(connected ? R.string.service_running : R.string.service_waiting);
             tvService.setTextColor(getColor(R.color.ok));
-            tvHint.setText("无障碍服务已开启。" + (ClearScreenService.sConnected
-                    ? "若拦截无效，请到设置里把服务关闭再打开一次。"
-                    : "若长时间未连接，请到无障碍设置里关闭再重新开启一次。"));
+            tvHint.setText(connected ? R.string.service_running_hint : R.string.service_waiting_hint);
         } else {
-            tvService.setText("未开启");
+            tvService.setText(R.string.service_disabled);
             tvService.setTextColor(getColor(R.color.warn));
-            tvHint.setText("需要手动开启无障碍服务。Android 13 及以上如果提示「受限设置」，请先在 应用详情 → 右上角 ⋮ → 允许受限设置。");
+            tvHint.setText(R.string.service_disabled_hint);
         }
 
         int[] t = StatsDb.get(this).totals();
@@ -146,9 +145,6 @@ public class MainActivity extends Activity {
     }
 
     private void requestBatteryWhitelist() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return;
-        }
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
             toast("已经在电池优化白名单中");

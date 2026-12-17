@@ -11,7 +11,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="按应用拦截统计"
+        android:text="@string/stats_heading"
         android:textColor="@color/text"
         android:textSize="22sp"
         android:textStyle="bold" />
@@ -24,7 +24,6 @@
         android:background="@drawable/bg_card"
         android:lineSpacingMultiplier="1.35"
         android:padding="16dp"
-        android:text="累计拦截 0 次"
         android:textColor="@color/text"
         android:textSize="14sp"
         android:textStyle="bold" />
@@ -43,7 +42,7 @@
             android:layout_weight="1"
             android:background="@drawable/bg_badge"
             android:stateListAnimator="@null"
-            android:text="切换排序"
+            android:text="@string/stats_sort"
             android:textColor="@color/primary"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -57,7 +56,7 @@
             android:layout_weight="1"
             android:background="@drawable/bg_badge"
             android:stateListAnimator="@null"
-            android:text="导出 CSV"
+            android:text="@string/stats_export"
             android:textColor="@color/primary"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -70,7 +69,7 @@
             android:layout_weight="1"
             android:background="@drawable/bg_btn_warn"
             android:stateListAnimator="@null"
-            android:text="清空统计"
+            android:text="@string/stats_clear"
             android:textColor="@color/warn"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -86,7 +85,7 @@
         android:gravity="center"
         android:lineSpacingMultiplier="1.35"
         android:padding="24dp"
-        android:text="还没有拦截记录\n\n开启无障碍服务后，去打开几个带开屏广告的应用试试。"
+        android:text="@string/stats_empty"
         android:textColor="@color/sub"
         android:textSize="14sp"
         android:visibility="gone" />

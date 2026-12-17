@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.time.ZoneId;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -20,8 +21,9 @@ final class StatsRecorder {
     static void record(Context context, String pkg, int type, String how, String shot) {
         Context app = context.getApplicationContext();
         long at = System.currentTimeMillis();
+        ZoneId zone = ZoneId.systemDefault();
         IO.execute(() -> {
-            StatsDb.get(app).record(pkg, type, how, shot, at);
+            StatsDb.get(app).record(pkg, type, how, shot, at, zone);
             refresh(app);
         });
     }
