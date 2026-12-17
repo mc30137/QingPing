@@ -1,7 +1,10 @@
-# WorkBuddy 配置与历史记忆
+# 清屏 · WorkBuddy 协作入口
 
-本工程由 Google Antigravity、WorkBuddy 等 Agent 共同管理维护。
+先读仓库根目录 [AGENTS.md](../AGENTS.md)，再读 [PROJECT_INDEX.md](../PROJECT_INDEX.md) 与 [NOW.md](../NOW.md)。按任务选择模块契约，核对 Git 状态后再改动。验证与交接遵循根文件。
 
-- 项目核心规范、真机约束与构建命令已统一固化在工程根目录的 `AGENTS.md`。
-- `memory/2026-11-05.md` 保存了 WorkBuddy 前期迭代的真机测试历史与诊断结论。
-- WorkBuddy 打开本项目时，请以根目录 `AGENTS.md` 作为最高行为准则。
+## 真机记录按需读取
+
+- [早期记录](memory/2026-11-05.md) 包括早期开屏、权限和解锁诊断。
+- [2026-12-17](memory/2026-12-17.md) 包括控制器重构、校园观察、扫描性能与真机核账。
+
+新增测试写入当天的 `memory/YYYY-MM-DD.md` 并更新此索引。仅保存脱敏结论；原始日志、设备标识、截图、数据库和个人信息不提交。

@@ -1,5 +1,13 @@
 # 清屏（QingPing）— Android 无障碍开屏广告拦截应用
 
+## 新会话与交接
+
+- 本文件是全局约束的唯一来源。接手先看 [项目导航](PROJECT_INDEX.md) 和 [当前交接](NOW.md)，用 `git status -sb -uall`、`git log -3 --oneline` 核对。用户最新指令优先，交接建议不代表授权。
+- 按任务选读 `docs/contracts/` 对应条目。先用 `rg -n` 定位，再读相关方法。仅在追溯原因时查版本历史、`docs/archive/` 或 `.workbuddy/memory/`。历史文件不覆盖现行规则。
+- 同一任务由负责整合的一方更新交接。改动前检查其他人的修改，避免覆盖。变更模块职责时同步导航与契约。只读审查不改状态文件。
+- 在可验证的阶段结束或换窗前覆盖更新 NOW，保留代码基线、验证、下一步、阻塞和残留操作。未完成时标明未提交文件与失败命令。历史移到对应记录，禁止追加对话全文。
+- 建议本文件控制在 12 KiB 内，索引 150 行内，单份契约 200 行内，NOW 不超过 60 行。跨模块切换或上下文过长时，在当前验证闭环后换窗。
+
 ## 项目概览
 
 包名 `com.qingping.clean`，当前版本 v1.19（versionCode 20）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
@@ -75,6 +83,8 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 10. **不要引入第三方依赖或 INTERNET 权限。** 这是隐私承诺，也是工程自检项。
 
 ## 调试
+
+真机测试前弹窗提醒用户解锁，说明将操作哪些应用。保留手机自动熄屏，重新锁屏后再提醒。详见 [测试契约](docs/contracts/testing.md)。
 
 ```
 adb logcat -s QingPing:V                                  # 扫描/命中/跳转/解锁链路日志

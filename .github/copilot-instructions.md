@@ -1,8 +1,3 @@
-# GitHub Copilot Instructions for QingPing
+# 清屏 · GitHub Copilot 协作入口
 
-This project is co-managed by Antigravity, WorkBuddy, GitHub Copilot, and other AI agents.
-The canonical specification and constraints are located in `AGENTS.md`.
-
-- Read `AGENTS.md` before making architectural or code modifications.
-- Do not introduce third-party libraries or internet permission.
-- Always verify code via `py tools/verify_project.py` and `.\gradlew assembleDebug`.
+先读仓库根目录 [AGENTS.md](../AGENTS.md)，再读 [PROJECT_INDEX.md](../PROJECT_INDEX.md) 与 [NOW.md](../NOW.md)。按任务选择模块契约，核对 Git 状态后再改动。验证与交接遵循根文件。
