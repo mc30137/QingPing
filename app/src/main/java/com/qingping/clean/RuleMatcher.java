@@ -20,16 +20,28 @@ final class RuleMatcher {
         return s != null && s.length() <= 16 && pattern.matcher(s).find();
     }
 
-    static boolean campusCloseId(String id) {
-        if (id == null) {
-            return false;
+    private static final Pattern CAMEL = Pattern.compile("([a-z0-9])([A-Z])");
+
+    private static String words(String part) {
+        for (int i = 0; i < part.length(); i++) {
+            if (Character.isUpperCase(part.charAt(i))) {
+                part = CAMEL.matcher(part).replaceAll("$1_$2").toLowerCase(Locale.ROOT);
+                break;
+            }
         }
-        String part = id.substring(id.indexOf('/') + 1).toLowerCase(Locale.ROOT);
-        return part.contains("ad_close") || part.contains("close_ad")
-                || part.contains("banner_close") || part.contains("close_banner")
-                || part.contains("splash_close") || part.contains("close_splash")
-                || part.contains("interstitial_close") || part.contains("ad_dismiss")
-                || (part.startsWith("tianmu_") && part.endsWith("_close"));
+        return "_" + part + "_";
+    }
+
+    static boolean campusCloseId(String id) {
+        return id != null && campusWords(words(id.substring(id.indexOf('/') + 1)));
+    }
+
+    private static boolean campusWords(String w) {
+        return w.contains("_ad_close_") || w.contains("_close_ad_")
+                || w.contains("_banner_close_") || w.contains("_close_banner_")
+                || w.contains("_splash_close_") || w.contains("_close_splash_")
+                || w.contains("_interstitial_close_") || w.contains("_ad_dismiss_")
+                || (w.startsWith("_tianmu_") && w.endsWith("_close_"));
     }
 
     static boolean campusClose(CharSequence label) {
@@ -44,28 +56,41 @@ final class RuleMatcher {
 
     static boolean matches(List<Rule> rules, String pkg, boolean special, float top,
                            CharSequence text, CharSequence desc, String id) {
-        String part = id == null ? "" : id.substring(id.indexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return earliestDelay(rules, pkg, special, top, text, desc, id) != Long.MAX_VALUE;
+    }
+
+    // 多条规则独立生效，延迟规则不会阻塞已经可用的内置规则。
+    static long earliestDelay(List<Rule> rules, String pkg, boolean special, float top,
+                              CharSequence text, CharSequence desc, String id) {
+        String part = id == null ? "" : id.substring(id.indexOf('/') + 1);
+        String w = part.isEmpty() ? "" : words(part);
         if (special && Rule.SPECIAL_PKG.equals(pkg)) {
             if (campusClose(text) || campusClose(desc) || strong(text) || strong(desc)
-                    || campusCloseId(part)) {
-                return true;
+                    || campusWords(w)) {
+                return 0;
             }
-        } else if (top > 0.3f && !strong(text) && !strong(desc) && !part.contains("skip")
-                && !part.contains("close_ad") && !part.contains("ad_close") && !part.contains("count_down")) {
-            return false;
+        } else if (top > 0.3f && !strong(text) && !strong(desc) && !w.contains("_skip_")
+                && !w.contains("_close_ad_") && !w.contains("_ad_close_") && !w.contains("_count_down_")) {
+            return Long.MAX_VALUE;
         }
+        long delay = Long.MAX_VALUE;
         for (Rule rule : rules) {
             if (!rule.matchesPkg(pkg) || rule.value.isEmpty()) {
                 continue;
             }
-            if (rule.type == Rule.TYPE_TEXT
-                    && (textMatches(rule.pattern(), text) || textMatches(rule.pattern(), desc))) {
-                return true;
+            boolean hit = rule.type == Rule.TYPE_TEXT
+                    && (textMatches(rule.pattern(), text) || textMatches(rule.pattern(), desc));
+            if (rule.type == Rule.TYPE_ID && !part.isEmpty()) {
+                hit = rule.builtin ? w.contains("_" + rule.value + "_")
+                        : part.toLowerCase(Locale.ROOT).contains(rule.value.toLowerCase(Locale.ROOT));
             }
-            if (rule.type == Rule.TYPE_ID && part.contains(rule.value.toLowerCase(Locale.ROOT))) {
-                return true;
+            if (hit) {
+                delay = Math.min(delay, rule.delayMs);
+                if (delay == 0) {
+                    break;
+                }
             }
         }
-        return false;
+        return delay;
     }
 }

@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-包名 `com.qingping.clean`，当前版本 v1.16（versionCode 17）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
+包名 `com.qingping.clean`，当前版本 v1.17（versionCode 18）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
 
 ## 环境与命令（Windows）
 

@@ -119,7 +119,7 @@ public final class StatsDb extends SQLiteOpenHelper {
                 cv.put("at_ms", now);
                 cv.put("how", how);
                 cv.put("shot", shot);
-                db.insert("events", null, cv);
+                db.insertOrThrow("events", null, cv);
                 db.execSQL("DELETE FROM events WHERE id NOT IN "
                         + "(SELECT id FROM events ORDER BY id DESC LIMIT 500)");
                 db.setTransactionSuccessful();

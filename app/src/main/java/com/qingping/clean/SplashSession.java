@@ -1,5 +1,8 @@
 package com.qingping.clean;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** 单次开屏的扫描、派发和确认状态。所有回调只操作发起手势的会话。 */
 final class SplashSession {
     enum Step { WAIT, TAP, CONFIRM, STOP }
@@ -12,7 +15,8 @@ final class SplashSession {
     private static final long[] POLL_MS = {130, 280, 450, 650, 900, 1200, 1600, 2100, 2800,
             3700, 4700, 5600, 6800, 8000, 9500, 11000};
     private int pollIndex;
-    private long fallbackAt;
+    private boolean traversed;
+    private long lastCampusQuery = -1;
     private long lastTap;
     private long firstMissing;
     private int attempts;
@@ -20,6 +24,33 @@ final class SplashSession {
     private boolean finished;
     private boolean sawButton;
     String shot;
+    private final List<SplashScanner.Target> failed = new ArrayList<>();
+
+    boolean suppressed(SplashScanner.Target target) {
+        for (SplashScanner.Target old : failed) {
+            if (old.id != null ? old.id.equals(target.id) : old.sameButton(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void suppress(SplashScanner.Target target) {
+        if (target == null || target.coordinate || suppressed(target)) {
+            return;
+        }
+        // 长驻会话中异常控件过多时停止操作，不能淘汰旧记录后重新点击。
+        if (failed.size() >= 32) {
+            finished = true;
+            return;
+        }
+        failed.add(target);
+    }
+
+    void cancelButton(SplashScanner.Target target) {
+        abandonButton();
+        suppress(target);
+    }
 
     SplashSession(String pkg, long enter, boolean special) {
         this.pkg = pkg;
@@ -47,11 +78,18 @@ final class SplashSession {
     }
 
     boolean takeFallback(long now) {
-        if (special ? fallbackAt != 0 && now - fallbackAt < 1500
-                : fallbackAt != 0 || now - enter < 2000) {
+        if (traversed || now - enter < 2000) {
             return false;
         }
-        fallbackAt = now;
+        traversed = true;
+        return true;
+    }
+
+    boolean takeCampusQuery(long now) {
+        if (!special || (lastCampusQuery >= 0 && now - lastCampusQuery < 1500)) {
+            return false;
+        }
+        lastCampusQuery = now;
         return true;
     }
 
@@ -60,7 +98,7 @@ final class SplashSession {
         firstMissing = 0;
         inFlight = false;
         shot = null;
-        finished = !special;
+        finished = finished || !special;
     }
 
     boolean allowsCoordinate() {

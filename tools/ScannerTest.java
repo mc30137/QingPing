@@ -37,36 +37,36 @@ public final class ScannerTest {
         SplashScanner late = new SplashScanner(new SplashSession(pkg, 1000, true),
                 Arrays.asList(new Rule(pkg, Rule.TYPE_IMG_AD_XY, "906,67", 900, false)),
                 1000, 2000, () -> 0L);
-        check(late.find(root, 14000, null) == null, "校园长驻扫描不执行过期坐标");
+        check(late.find(root, 14000) == null, "校园长驻扫描不执行过期坐标");
         root.reads = 0;
         button.desc = "关闭验证";
-        check(scanner.find(root, 3000, null) == null, "不关闭验证码");
+        check(scanner.find(root, 3000) == null, "不关闭验证码");
         button.desc = "关闭";
-        check(scanner.find(root, 5100, null) == null, "普通关闭不误点");
+        check(scanner.find(root, 5100) == null, "普通关闭不误点");
         root.id = pkg + ":id/home_banner";
         check(SplashScanner.campusAdSource(button), "首页无 ID 的轮播卡片");
-        SplashScanner.Target banner = scanner.find(root, 7000, null);
+        SplashScanner.Target banner = scanner.find(root, 7000);
         check(banner != null && !banner.coordinate, "横幅关闭按钮");
         root.id = null;
         button.id = pkg + ":id/ad_close";
         button.desc = "";
-        SplashScanner.Target icon = scanner.find(root, 9000, null);
-        check(icon != null && icon.id.equals(button.id) && root.reads == 2, "广告 ID 快查");
+        SplashScanner.Target icon = scanner.find(root, 9000);
+        check(icon != null && icon.id.equals(button.id) && root.reads == 1, "广告 ID 快查，校园也只遍历一次");
         root.id = pkg + ":id/home_ad";
         button.id = pkg + ":id/tianmu_suspend_iv_pic";
-        check(scanner.find(root, 11000, null) == null, "不点击天目广告图片");
+        check(scanner.find(root, 11000) == null, "不点击天目广告图片");
         button.id = pkg + ":id/tianmu_suspend_rl_container";
-        check(scanner.find(root, 13000, null) == null, "不点击广告容器");
+        check(scanner.find(root, 13000) == null, "不点击广告容器");
         button.id = pkg + ":id/tianmu_suspend_iv_close";
         int reads = root.reads;
-        icon = scanner.find(root, 15000, null);
+        icon = scanner.find(root, 15000);
         check(icon != null && icon.id.equals(button.id) && root.reads == reads,
                 "天目悬浮广告关闭控件直查");
         check(scanner.verify(root, icon) != null, "悬浮广告派发前复查");
         button.id = null;
         button.text = "2S | 跳过";
-        check(scanner.find(root, 15300, icon) == null, "新广告不干扰旧广告确认");
-        check(scanner.find(root, 15900, null) != null, "接续广告仍可扫");
+        check(scanner.recheck(root, 15300, icon) == SplashScanner.Presence.ABSENT, "新广告不干扰旧广告确认");
+        check(scanner.find(root, 15900) != null, "接续广告仍可扫");
         check(!session.expired(500000) && session.nextPollDelay(500000) == -1, "五分钟后按事件扫描");
         for (int i = 0; i < 4; i++) {
             session.dispatched(20000 + i * 500, false);
@@ -76,30 +76,123 @@ public final class ScannerTest {
                 && !session.busy() && !session.pending(), "单条广告失败不终止整轮");
     }
 
+    private static void regression117() {
+        List<Rule> ids = Arrays.asList(new Rule("*", Rule.TYPE_ID, "ad_close", 0, true),
+                new Rule("*", Rule.TYPE_ID, "close_ad", 0, true),
+                new Rule("*", Rule.TYPE_ID, "skip", 0, true));
+        for (String id : new String[]{"download_close", "upload_close", "thread_close",
+                "close_address", "skipper", "unskippable"}) {
+            check(!RuleMatcher.matches(ids, APP, false, .1f, "", "", APP + ":id/" + id)
+                    && !RuleMatcher.campusCloseId(id), "拒绝 ID 碰撞 " + id);
+        }
+        for (String id : new String[]{"iv_ad_close", "close_ad_btn", "tt_splash_skip", "btnSkipAd"}) {
+            check(RuleMatcher.matches(ids, APP, false, .9f, "", "", APP + ":id/" + id), id);
+        }
+        check(RuleMatcher.matches(Arrays.asList(new Rule(APP, Rule.TYPE_ID, "oad_cl", 0, false)),
+                APP, false, .1f, "", "", "download_close"), "保留用户自定义片段");
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+        root.children.add(b);
+        b.w = b.h = 64;
+        for (int type : new int[]{Rule.TYPE_ID, Rule.TYPE_TEXT}) {
+            b.id = type == Rule.TYPE_ID ? APP + ":id/dismiss_button" : null;
+            b.text = type == Rule.TYPE_TEXT ? "dismiss 3" : "";
+            Rule rule = new Rule(APP, type, type == Rule.TYPE_ID ? "dismiss" : "dismiss [0-9]", 5000, false);
+            SplashSession s = new SplashSession(APP, 1000, false);
+            SplashScanner delayed = new SplashScanner(s, Arrays.asList(rule), 1000, 2000);
+            root.reads = 0;
+            check(delayed.find(root, 3100) == null, "兜底不能提前执行 " + type);
+            check(delayed.find(root, 5999) == null, "延迟边界");
+            if (type == Rule.TYPE_TEXT) {
+                b.text = "dismiss 1";
+            }
+            b.x = 200;
+            SplashScanner.Target due = delayed.find(root, 6000);
+            check(due != null && due.x == 232 && root.reads == 1, "到期重新查询，不重复遍历");
+            b.x = 0;
+        }
+        String pkg = Rule.SPECIAL_PKG;
+        root.pkg = b.pkg = pkg;
+        b.text = "";
+        b.id = pkg + ":id/tianmu_suspend_iv_close";
+        SplashSession s = new SplashSession(pkg, 1000, true);
+        SplashScanner sc = scanner(s);
+        SplashScanner.Target t = sc.find(root, 3000);
+        b.y += 80;
+        check(sc.verify(root, t) == null, "移动后绝不派发旧坐标");
+        check(sc.recheck(root, 3200, t) == SplashScanner.Presence.MOVED, "移动不等于按钮消失");
+        b.y = 0;
+        b.w = 900;
+        check(sc.recheck(root, 3400, t) == SplashScanner.Presence.UNKNOWN, "ID 仍在但尺寸不安全");
+        b.w = 64;
+        s.dispatched(3500, false);
+        s.cancelButton(t);
+        check(!s.pending() && !s.busy() && s.confirmedAt == 0, "取消不记账且不阻塞新广告");
+        check(scanner(s).find(root, 14000) == null, "刷新扫描器保留失败记录");
+        b.id = pkg + ":id/ad_close";
+        SplashScanner.Target other = scanner(s).find(root, 16000);
+        check(other != null, "失败不阻塞其他广告");
+        s.cancelButton(other);
+        check(s.suppressed(t) && s.suppressed(other), "不同失败记录不覆盖");
+        b.id = t.id;
+        b.y = 200;
+        check(scanner(s).find(root, 18000) == null, "同一失败 ID 换位置仍不重试");
+        check(scanner(new SplashSession(pkg, 19000, true)).find(root, 19100) != null,
+                "新开屏重新允许相同按钮");
+
+        root.pkg = b.pkg = APP;
+        b.id = null;
+        b.text = "跳过引导";
+        Rule guide = new Rule(APP, Rule.TYPE_TEXT, "跳过引导", 5000, false);
+        SplashScanner quick = new SplashScanner(new SplashSession(APP, 1000, false),
+                Arrays.asList(guide), 1000, 2000);
+        check(quick.find(root, 1100) == null && quick.find(root, 5999) == null, "快速路径尊重延迟");
+        check(quick.find(root, 6000) != null, "快速路径到期命中");
+        b.text = "dismiss";
+        Rule dismiss = new Rule(APP, Rule.TYPE_TEXT, "dismiss", 5000, false);
+        Rule point = new Rule(APP, Rule.TYPE_IMG_AD_XY, "906,67", 900, false);
+        SplashScanner gone = new SplashScanner(new SplashSession(APP, 1000, false),
+                Arrays.asList(dismiss, point), 1000, 2000);
+        check(gone.find(root, 3100) == null, "有待执行规则时不走图片坐标");
+        root.children.clear();
+        check(gone.find(root, 6000) == null, "到期控件消失不点击");
+        root.children.add(b);
+        b.text = "Skip 3";
+        SplashScanner normal = scanner(new SplashSession(APP, 1000, false));
+        SplashScanner.Target skip = normal.find(root, 1200);
+        b.text = "Skip 2";
+        check(normal.recheck(root, 1400, skip) == SplashScanner.Presence.PRESENT, "倒计时仍存在");
+        b.y += 80;
+        check(normal.recheck(root, 1600, skip) == SplashScanner.Presence.MOVED, "无 ID 位移不记账");
+        root.children.clear();
+        check(normal.recheck(root, 1800, skip) == SplashScanner.Presence.ABSENT, "确认状态不串轮次");
+    }
+
     public static void main(String[] args) {
+        regression117();
         campus();
         SplashSession session = new SplashSession(APP, 1000, false);
         AccessibilityNodeInfo root = new AccessibilityNodeInfo();
-        check(scanner(session).find(root, 1900, null) == null, "没有采样，不点图片");
-        SplashScanner.Target image = scanner(session).find(root, 3100, null);
+        check(scanner(session).find(root, 1900) == null, "没有采样，不点图片");
+        SplashScanner.Target image = scanner(session).find(root, 3100);
         check(image.coordinate && image.x == 906 && image.y == 134, "白名单全屏图片");
         session.dispatched(3100, true);
         for (int i = 0; i < 90; i++) {
             root.children.add(new AccessibilityNodeInfo());
         }
-        check(scanner(session).find(root, 3800, null) == null && root.reads == 0, "首页不重复点击");
+        check(scanner(session).find(root, 3800) == null && root.reads == 0, "首页不重复点击");
         session = new SplashSession(APP, 1000, false);
-        check(scanner(session).find(root, 3100, null) == null, "复杂页面不点图片");
+        check(scanner(session).find(root, 3100) == null, "复杂页面不点图片");
         for (int i = 0; i < 70; i++) {
             root.children.add(new AccessibilityNodeInfo());
         }
         session = new SplashSession(APP, 1000, false);
         root.reads = 0;
-        check(scanner(session).find(root, 3100, null) == null && root.reads == 119, "含根最多 120 节点");
+        check(scanner(session).find(root, 3100) == null && root.reads == 119, "含根最多 120 节点");
         root.children.clear();
         root.h = 1200;
         session = new SplashSession(APP, 1000, false);
-        check(scanner(session).find(root, 3100, null) == null, "非全屏不点");
+        check(scanner(session).find(root, 3100) == null, "非全屏不点");
         root.h = 2000;
         AccessibilityNodeInfo button = new AccessibilityNodeInfo();
         button.x = 850;
@@ -110,7 +203,7 @@ public final class ScannerTest {
         root.children.add(button);
         root.reads = 0;
         session = new SplashSession(APP, 1000, false);
-        SplashScanner.Target text = scanner(session).find(root, 1500, null);
+        SplashScanner.Target text = scanner(session).find(root, 1500);
         check(!text.coordinate && text.y == 1790 && root.reads == 0, "底部快速路径");
         check(!scanner(session).safeCoordinate(root, image), "派发前新出现跳过文字");
         button.y = 180;
@@ -120,12 +213,12 @@ public final class ScannerTest {
         button.focused = false;
         button.text = "";
         button.id = APP + ":id/btn_skip";
-        SplashScanner.Target icon = scanner(session).find(root, 3100, null);
+        SplashScanner.Target icon = scanner(session).find(root, 3100);
         check(!icon.coordinate && root.reads == 1, "兜底命中仅 ID 节点");
         check(scanner(session).verify(root, icon) != null, "完整 ID 可验证");
-        check(scanner(session).find(root, 3300, icon) != null && root.reads == 1, "图标仍在，无二次遍历");
+        check(scanner(session).recheck(root, 3300, icon) == SplashScanner.Presence.PRESENT && root.reads == 1, "图标仍在，无二次遍历");
         root.children.clear();
-        check(scanner(session).find(root, 3600, icon) == null, "图标消失");
+        check(scanner(session).recheck(root, 3600, icon) == SplashScanner.Presence.ABSENT, "图标消失");
         session = new SplashSession(APP, 1000, false);
         check(session.nextPollDelay(1000) == 130, "首轮不重复调度");
         check(session.nextPollDelay(1523) == 127, "跳过逾期轮次");
@@ -140,15 +233,15 @@ public final class ScannerTest {
         }
         long[] clock = {0};
         SplashScanner slow = new SplashScanner(session, RULES, 1000, 2000, () -> clock[0] += 20000000L);
-        check(slow.find(root, 3100, null) == null && slow.incomplete(), "超时页面不触发坐标");
+        check(slow.find(root, 3100) == null && slow.incomplete(), "超时页面不触发坐标");
         check(root.reads == 5 && slow.visitedNodes() == 6, "超时停止 IPC");
         root.children.clear();
         button.text = "Skip 3";
         root.children.add(button);
-        check(slow.find(root, 3300, null) != null && slow.visitedNodes() == 0 && !slow.incomplete(),
+        check(slow.find(root, 3300) != null && slow.visitedNodes() == 0 && !slow.incomplete(),
                 "超时后快速查询仍有效");
         root.children.clear();
-        check(slow.find(root, 3600, null) == null && root.reads == 5, "超时后不重复遍历");
+        check(slow.find(root, 3600) == null && root.reads == 5, "超时后不重复遍历");
         System.out.println("ScannerTest passed: " + checks);
     }
 }

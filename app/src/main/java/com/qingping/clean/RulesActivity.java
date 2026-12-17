@@ -117,7 +117,7 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
         Rule r = new Rule(pkg, type, value, delay, false);
         RuleStore.add(this, r);
         etValue.setText("");
-        toast("已添加，服务最多 10 秒后加载新规则");
+        toast("规则已添加");
         refresh();
     }
 

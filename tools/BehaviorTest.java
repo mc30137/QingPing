@@ -80,6 +80,20 @@ public final class BehaviorTest {
         s.dispatched(3300, false);
         s.completed(false);
         check(s.observe(4000, true, false) == STOP && s.confirmedAt == 0, "取消手势不记账");
+        s = new SplashSession(Rule.SPECIAL_PKG, 1000, true);
+        int traversals = 0;
+        for (long now = 1000; now < 301000; now += 1000) {
+            if (s.takeFallback(now)) {
+                traversals++;
+            }
+        }
+        check(traversals == 1, "五分钟内仅一次兜底遍历");
+        check(s.takeCampusQuery(310000) && !s.takeCampusQuery(311499)
+                && s.takeCampusQuery(311500), "专属 ID 独立限频");
+        s = new SplashSession(APP, 1000, false);
+        s.dispatched(1200, false);
+        s.cancelButton(new SplashScanner.Target(500, 200, "pkg:id/skip", null, false));
+        check(s.observe(1600, true, true) == STOP && s.confirmedAt == 0, "普通手势取消后停止重试");
     }
 
     private static void jump() {

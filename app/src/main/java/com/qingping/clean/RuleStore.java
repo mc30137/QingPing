@@ -27,11 +27,6 @@ public final class RuleStore {
         list.add(new Rule(Rule.ANY, Rule.TYPE_TEXT,
                 RuleMatcher.SKIP_REGEX, 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "skip", 0, true));
-        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "splash_skip", 0, true));
-        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "tt_splash_skip", 0, true));
-        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "ad_skip", 0, true));
-        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "btn_skip", 0, true));
-        list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "iv_close_ad", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "close_ad", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "ad_close", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "count_down", 0, true));

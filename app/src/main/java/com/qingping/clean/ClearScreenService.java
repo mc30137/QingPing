@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Handler;
@@ -32,7 +33,6 @@ public class ClearScreenService extends AccessibilityService {
 
     private static final long SCAN_INTERVAL_MS = 120;     // 同一包名两次扫描的最小间隔
     private static final long SKIP_COOLDOWN_MS = 3000;    // 成功点击后的冷却
-    private static final long RULES_TTL_MS = 10000;       // 规则最多 10 秒后重新加载
     private final WindowTracker windows = new WindowTracker();
     private final ScreenReceiver screen = new ScreenReceiver(this::cancelActions, this::probeUnlock);
     private SplashSession session;
@@ -45,7 +45,11 @@ public class ClearScreenService extends AccessibilityService {
     private ShotCapture shotCapture;
 
     private List<Rule> rules = new ArrayList<>();
-    private long rulesLoadedAt = 0;
+    private final SharedPreferences.OnSharedPreferenceChangeListener ruleListener = (prefs, key) -> {
+        if (sConnected && (key == null || Prefs.K_RULES.equals(key))) {
+            reloadRules();
+        }
+    };
     private int screenW = 1080;
     private int screenH = 1920;
 
@@ -57,6 +61,7 @@ public class ClearScreenService extends AccessibilityService {
         RuleStore.ensureDefaultImageAdRule(this);
         RuleStore.ensureDefaultSpecialRule(this);
         reloadRules();
+        Prefs.sp(this).registerOnSharedPreferenceChangeListener(ruleListener);
         updateScreenSize();
         screen.register(this);
         Notify.cancelAlert(this);
@@ -94,6 +99,7 @@ public class ClearScreenService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
+        Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
         sConnected = false;
         cancelActions();
         screen.clear();
@@ -111,6 +117,7 @@ public class ClearScreenService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
         sConnected = false;
         cancelActions();
         pollHandler.removeCallbacksAndMessages(null);
@@ -378,9 +385,6 @@ public class ClearScreenService extends AccessibilityService {
         if (!Prefs.bool(this, Prefs.K_SKIP, true)) {
             return;
         }
-        if (enterMs - rulesLoadedAt > RULES_TTL_MS) {
-            reloadRules();
-        }
         updateScreenSize();
         session = new SplashSession(pkg, enterMs, isSpecial(pkg));
         scanner = new SplashScanner(session, rules, screenW, screenH);
@@ -513,9 +517,6 @@ public class ClearScreenService extends AccessibilityService {
             clearSession();
             return;
         }
-        if (now - rulesLoadedAt > RULES_TTL_MS) {
-            reloadRules();
-        }
         if (current.special != isSpecial(pkg)) {
             cancelActions();
             return;
@@ -528,17 +529,23 @@ public class ClearScreenService extends AccessibilityService {
                 current.observe(now, false, false);
                 return;
             }
-            SplashScanner.Target hit = scanner.find(root, now, pendingButton);
+            SplashScanner.Target hit;
+            if (pendingButton == null) {
+                hit = scanner.find(root, now);
+            } else {
+                SplashScanner.Presence status = scanner.recheck(root, now, pendingButton);
+                if (status == SplashScanner.Presence.MOVED || status == SplashScanner.Presence.UNKNOWN) {
+                    Log.d(TAG, "button changed " + pkg + " status=" + status);
+                    cancelTap(current, pendingButton);
+                    return;
+                }
+                hit = status == SplashScanner.Presence.PRESENT ? pendingButton : null;
+            }
             Log.d(TAG, "scan " + pkg + " hit=" + (hit != null) + " cost="
                     + (SystemClock.elapsedRealtime() - now) + "ms nodes=" + scanner.visitedNodes()
                     + " fallbackMs=" + scanner.fallbackMs() + " incomplete=" + scanner.incomplete());
             if (hit != null && hit.coordinate) {
                 tap(current, root, hit);
-                return;
-            }
-            if (pendingButton != null && hit != null && !pendingButton.sameButton(hit)) {
-                // 出现不同按钮，不能用它替代上次目标或推断成功。
-                cancelActions();
                 return;
             }
             switch (current.observe(now, true, hit != null)) {
@@ -555,10 +562,8 @@ public class ClearScreenService extends AccessibilityService {
                     Notify.refreshGuard(this);
                     break;
                 case STOP:
-                    if (current.special) {
-                        scanner.suppress(pendingButton);
-                        pendingButton = null;
-                    }
+                    current.suppress(pendingButton);
+                    pendingButton = null;
                     break;
                 case WAIT:
                     if (current.pending() && hit == null) {
@@ -621,6 +626,7 @@ public class ClearScreenService extends AccessibilityService {
             GestureDescription gesture = new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(path, 0, 60)).build();
             long now = SystemClock.elapsedRealtime();
+            final SplashScanner.Target dispatched = hit;
             current.dispatched(now, !verifiable);
             GestureResultCallback callback = new GestureResultCallback() {
                 @Override
@@ -634,12 +640,17 @@ public class ClearScreenService extends AccessibilityService {
 
                 @Override
                 public void onCancelled(GestureDescription gesture) {
-                    cancelTap(current);
+                    cancelTap(current, dispatched);
                 }
             };
-            if (!dispatchGesture(gesture, callback, pollHandler)) {
-                cancelTap(current);
-                return;
+            try {
+                if (!dispatchGesture(gesture, callback, pollHandler)) {
+                    cancelTap(current, dispatched);
+                    return;
+                }
+            } catch (RuntimeException failure) {
+                cancelTap(current, dispatched);
+                throw failure;
             }
             BlockEngine.lastAutoClickMs = now;
             if (current.special) {
@@ -656,11 +667,12 @@ public class ClearScreenService extends AccessibilityService {
         }
     }
 
-    private void cancelTap(SplashSession current) {
+    private void cancelTap(SplashSession current, SplashScanner.Target target) {
         if (current != session) {
             return;
         }
-        current.abandonButton();
+        current.cancelButton(target);
+        pollHandler.removeCallbacks(confirmProbe);
         pendingButton = null;
     }
 
@@ -694,10 +706,11 @@ public class ClearScreenService extends AccessibilityService {
         try {
             rules = RuleStore.all(this);
             specialPkgs = RuleStore.specialPkgs(rules);
-            if (session != null) {
+            if (session != null && session.special != isSpecial(session.pkg)) {
+                clearSession();
+            } else if (session != null) {
                 scanner = new SplashScanner(session, rules, screenW, screenH);
             }
-            rulesLoadedAt = SystemClock.elapsedRealtime();
         } catch (Throwable t) {
             Log.w(TAG, "reload rules failed", t);
         }
