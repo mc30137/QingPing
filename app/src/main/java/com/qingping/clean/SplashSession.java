@@ -5,19 +5,20 @@ import java.util.List;
 
 /** 单次开屏的扫描、派发和确认状态。所有回调只操作发起手势的会话。 */
 final class SplashSession {
+    static final long CONFIRM_TIMEOUT_MS = 3000;
     enum Step { WAIT, TAP, CONFIRM, STOP }
     final String pkg;
     final long enter;
-    final boolean special;
+    final SplashPolicy policy;
     private long lastScan = -1;
     private long retryAfter;
     long confirmedAt;
-    // 首轮由事件或 poll() 立即执行。慢查询返回时跳过已过去的轮次，避免排队补扫。
+    // 首轮由事件或控制器立即执行。慢查询返回时跳过已过去的轮次，避免排队补扫。
     private static final long[] POLL_MS = {130, 280, 450, 650, 900, 1200, 1600, 2100, 2800,
             3700, 4700, 5600, 6800, 8000, 9500, 11000};
     private int pollIndex;
     private boolean traversed;
-    private long lastCampusQuery = -1;
+    private long lastCloseQuery = -1;
     private long lastTap;
     private long firstMissing;
     private int attempts;
@@ -56,18 +57,17 @@ final class SplashSession {
     SplashSession(String pkg, long enter, boolean special) {
         this.pkg = pkg;
         this.enter = enter;
-        this.special = special && Rule.SPECIAL_PKG.equals(pkg);
+        this.policy = SplashPolicy.forPackage(pkg, special);
     }
 
     boolean expired(long now) {
-        return !special && now - enter > WindowTracker.SPLASH_MS;
+        return !policy.continuous && now - enter > WindowTracker.SPLASH_MS;
     }
 
     // 事件与主动轮询共用节流。按钮确认不受长驻降频或慢查询退避影响。
     boolean beginScan(long now) {
         long age = now - enter;
-        long interval = pending() || age < 3000 ? 120 : age < 12000 ? 240
-                : age < 60000 ? 500 : 800;
+        long interval = pending() ? 120 : policy.scanInterval(age);
         if ((lastScan >= 0 && now - lastScan < interval) || (!pending() && now < retryAfter)) {
             return false;
         }
@@ -92,15 +92,14 @@ final class SplashSession {
         if (pollIndex < POLL_MS.length) {
             return POLL_MS[pollIndex++] - elapsed;
         }
-        // 一分钟后只响应内容事件。确认中的手势仍需探测，避免静态页面漏记。
-        if (!special) {
-            return -1;
+        if (policy.continuous && pending() && !confirmationExpired(now)) {
+            return 300;
         }
-        return pending() && !confirmationExpired(now) ? 300 : elapsed < 60_000 ? 1500 : -1;
+        return policy.nextLatePoll(elapsed);
     }
 
     boolean confirmationExpired(long now) {
-        return pending() && now - lastTap >= 3000;
+        return pending() && now - lastTap >= CONFIRM_TIMEOUT_MS;
     }
 
     boolean takeFallback(long now) {
@@ -111,20 +110,20 @@ final class SplashSession {
         return true;
     }
 
-    boolean takeCampusQuery(long now) {
-        if (!special || (lastCampusQuery >= 0 && now - lastCampusQuery < 1500)) {
+    boolean takeCloseQuery(long now) {
+        if (policy.closeIds.isEmpty() || (lastCloseQuery >= 0 && now - lastCloseQuery < policy.closeQueryInterval())) {
             return false;
         }
-        lastCampusQuery = now;
+        lastCloseQuery = now;
         return true;
     }
 
-    void abandonButton() {
+    private void abandonButton() {
         attempts = 0;
         firstMissing = 0;
         inFlight = false;
         shot = null;
-        finished = finished || !special;
+        finished = finished || !policy.continuous;
     }
 
     boolean allowsCoordinate() {
@@ -163,7 +162,7 @@ final class SplashSession {
                 firstMissing = now;
             } else if (now - firstMissing >= 120) {
                 confirmedAt = now;
-                finished = !special;
+                finished = !policy.continuous;
                 attempts = 0;
                 firstMissing = 0;
                 return Step.CONFIRM;

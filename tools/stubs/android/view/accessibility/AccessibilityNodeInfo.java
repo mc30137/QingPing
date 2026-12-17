@@ -11,6 +11,9 @@ public final class AccessibilityNodeInfo {
     public final List<AccessibilityNodeInfo> children = new ArrayList<>();
     public String pkg = "com.baidu.netdisk", text = "", desc = "", id;
     public boolean focused;
+    public boolean visible = true, refreshable = true;
+    public int windowId = 1;
+    public String className = "android.view.View";
     public int x, y, w = 1000, h = 2000;
     public int reads;
     public AccessibilityNodeInfo parent;
@@ -64,8 +67,10 @@ public final class AccessibilityNodeInfo {
     public String getPackageName() { return pkg; }
     public String getContentDescription() { return desc; }
     public String getViewIdResourceName() { return id; }
-    public String getClassName() { return focused ? "android.widget.EditText" : "android.view.View"; }
-    public boolean isVisibleToUser() { return true; }
+    public String getClassName() { return focused ? "android.widget.EditText" : className; }
+    public boolean isVisibleToUser() { return visible; }
+    public boolean refresh() { return refreshable; }
+    public int getWindowId() { return windowId; }
     public boolean isEditable() { return focused; }
     public boolean isFocused() { return focused; }
     public void recycle() {}

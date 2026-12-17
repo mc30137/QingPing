@@ -12,4 +12,16 @@ public final class Rect {
     public boolean contains(int x, int y) {
         return x >= left && y >= top && x < right && y < bottom;
     }
+
+    @Override
+    public boolean equals(Object other) {
+        if (!(other instanceof Rect)) return false;
+        Rect r = (Rect) other;
+        return r.left == left && r.top == top && r.right == right && r.bottom == bottom;
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(left, top, right, bottom);
+    }
 }

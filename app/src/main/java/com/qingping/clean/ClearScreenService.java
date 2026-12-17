@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -21,31 +20,32 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Toast;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
-/** 连接 Android 事件、开屏会话、手势与跨包返回。 */
-public class ClearScreenService extends AccessibilityService {
+/** 接收 Android 事件，协调窗口、开屏与跨包返回，并执行系统操作。 */
+public class ClearScreenService extends AccessibilityService implements SplashController.Host {
     private static final String TAG = "QingPing";
     public static volatile boolean sConnected = false;
 
-    private static final long SKIP_COOLDOWN_MS = 3000;    // 成功点击后的冷却
     private final WindowTracker windows = new WindowTracker();
     private final ScreenReceiver screen = new ScreenReceiver(this::cancelActions, this::probeUnlock);
-    private SplashSession session;
-    private SplashScanner scanner;
-    private SplashScanner.Target pendingButton;
     private JumpController jump;
     private Set<String> specialPkgs = new HashSet<>();
-    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Set<String> imePackages;   // 系统已启用输入法包名，懒加载
     private ShotCapture shotCapture;
 
-    private List<Rule> rules = new ArrayList<>();
+    private final SplashController splash = new SplashController(this, mainHandler, SystemClock::elapsedRealtime);
     private final SharedPreferences.OnSharedPreferenceChangeListener ruleListener = (prefs, key) -> {
-        if (sConnected && (key == null || Prefs.K_RULES.equals(key))) {
+        if (!sConnected) {
+            return;
+        }
+        if (Prefs.K_SKIP.equals(key) && !prefs.getBoolean(key, true)) {
+            splash.stop();
+        } else if (key == null || Prefs.K_RULES.equals(key)) {
             reloadRules();
         }
     };
@@ -90,9 +90,9 @@ public class ClearScreenService extends AccessibilityService {
     }
 
     private void cancelActions() {
-        pollHandler.removeCallbacks(campusCheck);
+        mainHandler.removeCallbacks(campusCheck);
         pendingCampusTarget = null;
-        clearSession();
+        splash.stop();
         finishJump();
     }
 
@@ -119,7 +119,7 @@ public class ClearScreenService extends AccessibilityService {
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
         sConnected = false;
         cancelActions();
-        pollHandler.removeCallbacksAndMessages(null);
+        mainHandler.removeCallbacksAndMessages(null);
         screen.close(this);
         super.onDestroy();
     }
@@ -152,7 +152,7 @@ public class ClearScreenService extends AccessibilityService {
                     AccessibilityNodeInfo source = event.getSource();
                     if (source != null) {
                         try {
-                            if (SplashScanner.campusAdSource(source)) {
+                            if (CampusAdPolicy.isAdSource(source)) {
                                 windows.campusAdInteraction(now);
                             }
                         } finally {
@@ -185,8 +185,7 @@ public class ClearScreenService extends AccessibilityService {
                     return;
                 }
             }
-            // 先在 maybeSkip 内检查会话、包名与节流，再读取偏好设置。
-            maybeSkip(pkg, now);
+            splash.onEvent(pkg, now);
         } catch (Throwable t) {
             Log.w(TAG, "event handling error", t);
         }
@@ -270,11 +269,11 @@ public class ClearScreenService extends AccessibilityService {
             if (result != WindowTracker.Probe.OPEN) {
                 return result == WindowTracker.Probe.ALREADY_OPEN;
             }
-        } else if (queueCampusCheck(fg) || !windows.onWindowsChanged(fg, cls, now, session)) {
+        } else if (queueCampusCheck(fg) || !windows.onWindowsChanged(fg, cls, now, splash.session())) {
             return false;
         }
         Log.d(TAG, (unlock ? "screen unlock" : "windows changed") + " -> reenter " + fg);
-        startSplashPoll(fg, now);
+        openSplash(fg, now);
         return true;
     }
 
@@ -287,9 +286,9 @@ public class ClearScreenService extends AccessibilityService {
             return false;
         }
         if (!pkg.equals(pendingCampusTarget)) {
-            pollHandler.removeCallbacks(campusCheck);
+            mainHandler.removeCallbacks(campusCheck);
             pendingCampusTarget = pkg;
-            pollHandler.postDelayed(campusCheck, 250);
+            mainHandler.postDelayed(campusCheck, 250);
         }
         return true;
     }
@@ -319,7 +318,7 @@ public class ClearScreenService extends AccessibilityService {
         } finally {
             root.recycle();
         }
-        clearSession();
+        splash.stop();
         jump = new JumpController(BlockEngine.SPECIAL_PKG, target, d.reason, now);
         checkJump();
     };
@@ -337,7 +336,7 @@ public class ClearScreenService extends AccessibilityService {
                 finishJump();
             }
         }
-        if (isSpecial(pkg) && String.valueOf(event.getClassName()).contains("LoginActivity")) {
+        if (isSpecial(pkg) && CampusAdPolicy.isLogin(pkg, event.getClassName())) {
             windows.protect(pkg);
             cancelActions();
             return true;
@@ -349,9 +348,9 @@ public class ClearScreenService extends AccessibilityService {
         WindowTracker.Options options = new WindowTracker.Options(
                 Prefs.bool(this, Prefs.K_JUMP, true), Prefs.bool(this, Prefs.K_STRICT, false),
                 Prefs.bool(this, Prefs.K_SHAKE, true), isSpecial(BlockEngine.SPECIAL_PKG));
-        WindowTracker.Change change = windows.onState(pkg, event.getClassName(), now, session, options);
+        WindowTracker.Change change = windows.onState(pkg, event.getClassName(), now, splash.session(), options);
         if (change.action != WindowTracker.Action.IGNORE) {
-            pollHandler.removeCallbacks(campusCheck);
+            mainHandler.removeCallbacks(campusCheck);
             pendingCampusTarget = null;
         }
         if (change.decision != null) {
@@ -366,10 +365,10 @@ public class ClearScreenService extends AccessibilityService {
                 checkJump();
                 return true;
             case LEAVE:
-                clearSession();
+                splash.stop();
                 break;
             case START:
-                startSplashPoll(pkg, now);
+                openSplash(pkg, now);
                 break;
             case IGNORE:
                 return true;
@@ -379,55 +378,24 @@ public class ClearScreenService extends AccessibilityService {
         return false;
     }
 
-    private void startSplashPoll(String pkg, long enterMs) {
-        clearSession();
+    private void openSplash(String pkg, long enterMs) {
         if (!Prefs.bool(this, Prefs.K_SKIP, true)) {
+            splash.stop();
             return;
         }
         updateScreenSize();
-        session = new SplashSession(pkg, enterMs, isSpecial(pkg));
-        scanner = new SplashScanner(session, rules, screenW, screenH);
-        Log.d(TAG, "poll start " + pkg + " enter=" + enterMs);
-        pollHandler.post(pollRunnable);
-    }
-
-    private void clearSession() {
-        pollHandler.removeCallbacks(pollRunnable);
-        pollHandler.removeCallbacks(confirmProbe);
-        scanner = null;
-        session = null;
-        pendingButton = null;
-    }
-
-    private final Runnable pollRunnable = this::poll;
-
-    private void poll() {
-        SplashSession current = session;
-        if (current == null || !sConnected) {
-            return;
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (!current.expired(now)) {
-            maybeSkip(current.pkg, now);
-        }
-        if (current != session) {
-            return;
-        }
-        long delay = current.nextPollDelay(SystemClock.elapsedRealtime());
-        if (delay >= 0) {
-            pollHandler.postDelayed(pollRunnable, delay);
-        }
+        splash.start(pkg, enterMs, screenW, screenH);
     }
 
     private final Runnable jumpProbe = this::checkJump;
 
     private void finishJump() {
-        pollHandler.removeCallbacks(jumpProbe);
+        mainHandler.removeCallbacks(jumpProbe);
         jump = null;
     }
 
     private void checkJump() {
-        pollHandler.removeCallbacks(jumpProbe);
+        mainHandler.removeCallbacks(jumpProbe);
         JumpController current = jump;
         if (current == null || !sConnected || !interactive() || windows.protectedWindow()
                 || !Prefs.bool(this, Prefs.K_JUMP, true)) {
@@ -463,7 +431,7 @@ public class ClearScreenService extends AccessibilityService {
                     finishJump();
                     BlockEngine.markJumpBlocked(now);
                     if (isSpecial(current.from)) {
-                        startSplashPoll(current.from, now);
+                        openSplash(current.from, now);
                     }
                     StatsRecorder.record(this, current.from, StatsDb.TYPE_JUMP, "自动返回", current.shot);
                     Log.d(TAG, "BACK confirmed " + current.target + " -> " + current.from);
@@ -475,7 +443,7 @@ public class ClearScreenService extends AccessibilityService {
                 default:
                     break;
             }
-            pollHandler.postDelayed(jumpProbe, 75);
+            mainHandler.postDelayed(jumpProbe, 75);
         } catch (RuntimeException e) {
             finishJump();
             Log.w(TAG, "jump check failed", e);
@@ -486,219 +454,48 @@ public class ClearScreenService extends AccessibilityService {
         }
     }
 
-    private boolean usable(AccessibilityNodeInfo root, String pkg) {
-        return root != null && root.getPackageName() != null
-                && BlockEngine.canAct(pkg, root.getPackageName().toString(), root.getClassName())
-                && !BlockEngine.isNoSplashPkg(pkg) && !SplashScanner.inputFocused(root);
+    @Override
+    public boolean canScan() {
+        return sConnected && jump == null && !windows.protectedWindow()
+                && Prefs.bool(this, Prefs.K_SKIP, true) && interactive();
     }
 
-    private final Runnable confirmProbe = () -> {
-        if (session != null && session.pending()) {
-            maybeSkip(session.pkg, SystemClock.elapsedRealtime());
-        }
-    };
+    @Override
+    public boolean dispatchTap(String pkg, int x, int y, Consumer<Boolean> result) {
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 60)).build();
+        long now = SystemClock.elapsedRealtime();
+        boolean sent = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gesture) {
+                result.accept(true);
+            }
 
-    private void maybeSkip(String pkg, long now) {
-        SplashSession current = session;
-        if (current != null && current.confirmationExpired(now)) {
-            // 失去前台或查询持续不可用时，不能在很久以后把缺失补记为成功。
-            cancelTap(current, pendingButton);
-        }
-        if (current == null || !current.pkg.equals(pkg) || !sConnected || screen.screenOff()
-                || windows.protectedWindow() || jump != null || current.busy()
-                || (current.confirmedAt != 0 && now - current.confirmedAt < (current.special ? 600 : SKIP_COOLDOWN_MS))) {
-            return;
-        }
-        if (current.expired(now)) {
-            clearSession();
-            return;
-        }
-        if (current.special != isSpecial(pkg)) {
-            cancelActions();
-            return;
-        }
-        if (!Prefs.bool(this, Prefs.K_SKIP, true) || !current.beginScan(now) || !interactive()) {
-            return;
-        }
-        long startNs = System.nanoTime();
-        long rootNs = startNs, focusNs = startNs, resultNs = 0;
-        boolean queried = false;
-        boolean found = false;
-        AccessibilityNodeInfo root = null;
-        try {
-            root = getRootInActiveWindow();
-            rootNs = focusNs = System.nanoTime();
-            if (!current.pending() && rootNs - startNs >= SplashScanner.SCAN_NS) {
-                return;
+            @Override
+            public void onCancelled(GestureDescription gesture) {
+                result.accept(false);
             }
-            boolean ready = usable(root, pkg);
-            focusNs = System.nanoTime();
-            if (!ready) {
-                current.observe(now, false, false);
-                return;
-            }
-            SplashScanner.Target hit;
-            queried = true;
-            if (pendingButton == null) {
-                hit = scanner.find(root, now, startNs);
-            } else {
-                SplashScanner.Presence status = scanner.recheck(root, now, pendingButton);
-                if (status == SplashScanner.Presence.MOVED || status == SplashScanner.Presence.UNKNOWN) {
-                    Log.d(TAG, "button changed " + pkg + " status=" + status);
-                    cancelTap(current, pendingButton);
-                    return;
-                }
-                hit = status == SplashScanner.Presence.PRESENT ? pendingButton : null;
-            }
-            found = hit != null;
-            resultNs = System.nanoTime();
-            if (hit != null && hit.coordinate) {
-                tap(current, root, hit);
-                return;
-            }
-            switch (current.observe(now, true, hit != null)) {
-                case TAP:
-                    tap(current, root, hit);
-                    break;
-                case CONFIRM:
-                    pendingButton = null;
-                    StatsRecorder.record(this, pkg, StatsDb.TYPE_SKIP,
-                            current.special ? "校园广告关闭" : "跳过按钮", current.shot);
-                    current.shot = null;
-                    Log.d(TAG, "SKIPPED " + pkg + " confirmed");
-                    hint((current.special ? "已关闭校园广告：" : "已跳过开屏广告：") + AppLabel.name(this, pkg));
-                    break;
-                case STOP:
-                    current.suppress(pendingButton);
-                    pendingButton = null;
-                    break;
-                case WAIT:
-                    if (current.pending() && hit == null) {
-                        pollHandler.removeCallbacks(confirmProbe);
-                        pollHandler.postDelayed(confirmProbe, 160);
-                    }
-                    break;
-                default:
-                    break;
-            }
-        } catch (RuntimeException e) {
-            current.observe(now, false, false);
-            Log.w(TAG, "scan unavailable", e);
-        } finally {
-            if (root != null) {
-                root.recycle();
-            }
-            long endNs = System.nanoTime();
-            if (resultNs == 0) {
-                resultNs = endNs;
-            }
-            current.endScan(SystemClock.elapsedRealtime());
-            Log.d(TAG, "scan " + pkg + " hit=" + found + " cost=" + (resultNs - startNs) / 1000000
-                    + "ms rootMs=" + (rootNs - startNs) / 1000000
-                    + " focusMs=" + (focusNs - rootNs) / 1000000
-                    + " searchMs=" + (resultNs - focusNs) / 1000000
-                    + " totalMs=" + (endNs - startNs) / 1000000
-                    + (queried && scanner != null ? " queries=" + scanner.queries()
-                    + " nodes=" + scanner.visitedNodes() + " fallbackMs=" + scanner.fallbackMs()
-                    + " incomplete=" + scanner.incomplete() : " skipped=true"));
-        }
-    }
-
-    /** 兜底遍历可能跨越窗口切换，最后一刻重新验证包名、窗口、焦点与坐标。 */
-    private void tap(SplashSession current, AccessibilityNodeInfo scanned, SplashScanner.Target hit) {
-        int windowId = scanned.getWindowId();
-        int children = scanned.getChildCount();
-        Rect original = new Rect();
-        scanned.getBoundsInScreen(original);
-        AccessibilityNodeInfo active = getRootInActiveWindow();
-        if (active == null) {
-            return;
-        }
-        try {
-            if (active.getWindowId() != windowId || !active.refresh() || !usable(active, current.pkg)
-                    || !interactive()) {
-                return;
-            }
-            Rect bounds = new Rect();
-            active.getBoundsInScreen(bounds);
-            boolean verifiable = !hit.coordinate;
-            if (verifiable) {
-                hit = scanner.verify(active, hit);
-                if (hit == null) {
-                    return;
-                }
-            } else if (children != active.getChildCount() || !original.equals(bounds)
-                    || !scanner.safeCoordinate(active, hit)) {
-                return;
-            }
-            if (!bounds.contains(hit.x, hit.y) || hit.x < 0 || hit.x >= screenW
-                    || hit.y < 0 || hit.y >= screenH) {
-                return;
-            }
-            if (current.shot == null && verifiable) {
-                current.shot = testShot(current.pkg);
-            }
-            if (!stillActive(current.pkg, windowId)) {
-                return;
-            }
-            Path path = new Path();
-            path.moveTo(hit.x, hit.y);
-            GestureDescription gesture = new GestureDescription.Builder()
-                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 60)).build();
-            long now = SystemClock.elapsedRealtime();
-            final SplashScanner.Target dispatched = hit;
-            current.dispatched(now, !verifiable);
-            GestureResultCallback callback = new GestureResultCallback() {
-                @Override
-                public void onCompleted(GestureDescription gesture) {
-                    if (session == current && verifiable && pendingButton == dispatched) {
-                        current.completed(true);
-                        pollHandler.removeCallbacks(confirmProbe);
-                        pollHandler.postDelayed(confirmProbe, 150);
-                    }
-                }
-
-                @Override
-                public void onCancelled(GestureDescription gesture) {
-                    if (pendingButton == dispatched) {
-                        cancelTap(current, dispatched);
-                    }
-                }
-            };
-            try {
-                if (!dispatchGesture(gesture, callback, pollHandler)) {
-                    cancelTap(current, dispatched);
-                    return;
-                }
-            } catch (RuntimeException failure) {
-                cancelTap(current, dispatched);
-                throw failure;
-            }
+        }, mainHandler);
+        if (sent) {
             BlockEngine.lastAutoClickMs = now;
-            if (current.special) {
+            if (isSpecial(pkg)) {
                 windows.campusAdInteraction(now);
             }
-            if (verifiable) {
-                pendingButton = hit;
-            }
-            Log.d(TAG, "gesture " + current.pkg + " at " + hit.x + "," + hit.y
-                    + (current.special ? " campusId=" + hit.id : "")
-                    + " coordinate=" + hit.coordinate + " verify=" + verifiable);
-        } finally {
-            active.recycle();
         }
+        return sent;
     }
 
-    private void cancelTap(SplashSession current, SplashScanner.Target target) {
-        if (current != session) {
-            return;
-        }
-        current.cancelButton(target);
-        pollHandler.removeCallbacks(confirmProbe);
-        pendingButton = null;
+    @Override
+    public void onSkipped(String pkg, String shot) {
+        boolean enhanced = isSpecial(pkg);
+        StatsRecorder.record(this, pkg, StatsDb.TYPE_SKIP, enhanced ? "校园广告关闭" : "跳过按钮", shot);
+        hint((enhanced ? "已关闭校园广告：" : "已跳过开屏广告：") + AppLabel.name(this, pkg));
     }
 
-    private boolean stillActive(String pkg, int windowId) {
+    @Override
+    public boolean stillActive(String pkg, int windowId) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             return false;
@@ -712,7 +509,8 @@ public class ClearScreenService extends AccessibilityService {
         }
     }
 
-    private String testShot(String pkg) {
+    @Override
+    public String testShot(String pkg) {
         if (!Prefs.bool(this, Prefs.K_TEST_MODE, false)
                 || !ShotCapture.supported() || shotCapture == null) {
             return null;
@@ -726,20 +524,17 @@ public class ClearScreenService extends AccessibilityService {
 
     private void reloadRules() {
         try {
-            rules = RuleStore.all(this);
+            List<Rule> rules = RuleStore.all(this);
             specialPkgs = RuleStore.specialPkgs(rules);
-            if (session != null && session.special != isSpecial(session.pkg)) {
-                clearSession();
-            } else if (session != null) {
-                scanner = new SplashScanner(session, rules, screenW, screenH);
-            }
+            splash.setRules(rules);
         } catch (Throwable t) {
             Log.w(TAG, "reload rules failed", t);
         }
     }
 
     /** 是否启用「应用专属增强」：只对规则页里白名单中的包名生效，其它应用完全不受影响。 */
-    private boolean isSpecial(String pkg) {
+    @Override
+    public boolean isSpecial(String pkg) {
         return pkg != null && specialPkgs.contains(pkg);
     }
 

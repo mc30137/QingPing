@@ -57,17 +57,15 @@
 系统窗口事件 (AccessibilityEvent)
         │
         ▼
-ClearScreenService ── 前台窗口复查、120ms 节流
+ClearScreenService ── WindowTracker + ScreenReceiver / UnlockController
         │
-        ├─ SplashScanner + RuleMatcher → dispatchGesture
-        │    ├─ 文字 / ID → SplashSession 连续两次确认消失 → StatsDb
+        ├─ SplashController → SplashSession + SplashScanner
+        │    ├─ SplashPolicy / CampusAdPolicy → RuleMatcher
+        │    ├─ 文字 / ID → 复核 → dispatchGesture → 连续两次确认消失
         │    └─ 指定包名坐标 → 单次手势，结果无法核实，不计数
-        └─ BlockEngine + JumpController → BACK → 确认来源包 → StatsDb
-                                                        │
-                       ┌─────────────────────┬──────────┴──────────┐
-                       ▼                     ▼                     ▼
-                  MainActivity          StatsActivity        常驻通知
-                  开关 / 概览        按 APP 统计 / CSV 导出    累计次数
+        └─ BlockEngine + JumpController → BACK → 确认来源包
+
+确认成功 → StatsRecorder → StatsDb → 主界面、统计页、守护通知
 
 KeepAliveService：常驻通知 + 每 60s 巡检无障碍状态 + 加速度传感器（摇一摇窗口）
 BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服务
@@ -77,14 +75,16 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 
 | 文件 | 职责 |
 | --- | --- |
-| `ClearScreenService.java` | 窗口事件、轮询、解锁探测、Android 操作和统计入口 |
+| `ClearScreenService.java` | 窗口事件、前台探测、Android 操作和统计入口 |
+| `SplashController.java` | 每轮开屏任务、窗口复核、回调隔离、确认和取消 |
+| `SplashPolicy.java` / `CampusAdPolicy.java` | 查询条件、扫描频率、校园关闭特征和广告上下文 |
 | `WindowTracker.java` | 跨包窗口状态、来源判断和开屏防护 |
 | `UnlockController.java` / `ScreenReceiver.java` | 熄屏计时、解锁探测和屏幕广播 |
 | `SplashSession.java` / `SplashScanner.java` | 开屏状态、节点查询、重试和成功确认 |
 | `RuleMatcher.java` / `JumpController.java` | 控件匹配、跨包返回与结果确认 |
 | `BlockEngine.java` | 纯 Java 跳转判定（排除用户主动点击、系统窗口、冷却） |
 | `Rule.java` / `RuleStore.java` | 文字正则 / 控件 ID 片段 / 绝对坐标 / 图片广告千分比坐标 / 应用专属增强白名单，内置 + 自定义 |
-| `StatsDb.java` | 按包名汇总表 + 最近 500 条明细（含拦截方式与截图路径），事务写入 |
+| `StatsRecorder.java` / `StatsDb.java` | 后台队列、按包名汇总表 + 最近 500 条明细（含拦截方式与截图路径），事务写入 |
 | `ShotCapture.java` | 测试模式截屏：确定性路径、异步保存 JPEG、最多保留 60 张、清空 |
 | `KeepAliveService.java` | 前台服务、传感器、状态巡检、划掉任务后的重启尝试 |
 | `BootReceiver.java` | 开机 / 更新自启 |
@@ -95,7 +95,7 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | `AccessibilityUtil.java` / `VendorSettings.java` | 无障碍状态检查、厂商自启动页跳转 |
 | `tools/verify_project.py` | 离线一致性自检脚本 |
 
-普通应用的扫描窗口为 12 秒。优先用系统查询，进入 2 秒后最多补一次 120 节点的遍历。只有强特征文字或明确的跳过 ID 可以出现在屏幕下方。权限窗口、聚焦输入框及锁屏期间禁止点击。运动世界校园的专属规则沿用 5 分钟窗口和独立遍历预算。
+普通应用的扫描窗口为 12 秒。优先用系统查询，进入 2 秒后最多补一次 120 节点的遍历。只有强特征文字或明确的跳过 ID 可以出现在屏幕下方。权限窗口、聚焦输入框及锁屏期间禁止点击。运动世界校园启用专属增强后，首分钟内主动轮询，之后由内容事件触发。每轮同样至多遍历一次，已派发的手势单独复查。
 
 ---
 
@@ -538,6 +538,13 @@ v1.4 的四层防误触（聚焦输入框探测、完全匹配文字正则、位
 - 新目标查询使用 120 ms 软预算，包含活动窗口、输入焦点、快速查询和兜底遍历。已进入的系统调用无法中断，实际耗时可能超过预算。慢查询结束后留出 120 ms，未查完的关键词下一轮优先。采样不完整时禁止坐标点击。
 - 日志中 `cost` 表示本次扫描至结果返回的时间，`rootMs`、`focusMs`、`searchMs` 分别记录窗口读取、可用性检查和搜索，`totalMs` 包含本轮同步处理，不含异步回调和数据库执行时间。
 - 统计写入、清空和守护通知刷新使用同一后台队列。事件时间取确认时刻，250 ms 内的通知刷新请求合并。异常终止进程时尚未写入的事件可能丢失。
+
+### v1.19（versionCode 20）开屏控制器与专属广告策略
+
+- `SplashController` 为每次开屏分配独立任务，持有本轮扫描器和待确认目标。熄屏、受保护窗口、切换应用或停用跳过时撤销相关任务，旧手势的回调不能影响新会话。系统手势和统计仍通过 `ClearScreenService` 执行。
+- 主动轮询结束后，已完成的手势仍可在本次派发后的 3 秒内复查。关闭动画未结束或暂时取不到窗口时继续等待，确认、取消或超时后停止。不可验证的坐标手势不重试、不统计。
+- `SplashPolicy` 默认使用通用规则。仅白名单开启且包名准确匹配时使用 `CampusAdPolicy`，集中维护关闭控件 ID、广告上下文和长驻频率。跨包标签不能作为关闭证据，已知广告图片、容器和横幅本身不可点。跨应用跳转判定保持 v1.18 行为。
+- `py tools/test_behavior.py` 包含虚拟时钟下的开屏控制器联测，覆盖同包重开、旧回调、授权和锁屏、手势拒绝、确认超时、规则重载和解锁去重。
 
 ### 在别的机器上手动搭建
 

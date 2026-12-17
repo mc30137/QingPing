@@ -44,7 +44,7 @@ public final class ScannerTest {
         button.desc = "关闭";
         check(scanner.find(root, 5100) == null, "普通关闭不误点");
         root.id = pkg + ":id/home_banner";
-        check(SplashScanner.campusAdSource(button), "首页无 ID 的轮播卡片");
+        check(CampusAdPolicy.isAdSource(button), "首页无 ID 的轮播卡片");
         SplashScanner.Target banner = scanner.find(root, 7000);
         check(banner != null && !banner.coordinate, "横幅关闭按钮");
         root.id = null;
@@ -76,20 +76,64 @@ public final class ScannerTest {
                 && !session.busy() && !session.pending(), "单条广告失败不终止整轮");
     }
 
+    private static void isolation() {
+        String pkg = Rule.SPECIAL_PKG;
+        check(CampusAdPolicy.isLogin(pkg, "demo.LoginActivity")
+                && !CampusAdPolicy.isLogin(APP, "demo.LoginActivity"), "登录页匹配有包名边界");
+        for (String name : new String[]{"com.tencent.mobileqq", "com.tencent.mm", APP, pkg + ".other", pkg}) {
+            boolean enable = !pkg.equals(name);
+            SplashSession s = new SplashSession(name, 1000, enable);
+            AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+            AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+            root.pkg = b.pkg = name;
+            b.parent = root;
+            b.w = b.h = 60;
+            b.text = "关闭";
+            b.id = name + ":id/tianmu_suspend_iv_close";
+            root.id = name + ":id/home_banner";
+            root.children.add(b);
+            SplashScanner sc = new SplashScanner(s, Arrays.asList(), 1000, 2000, () -> 0L);
+            check(sc.find(root, 3500) == null && !s.takeCloseQuery(3500) && s.expired(13001),
+                    "非白名单不得使用专属关闭和长驻扫描 " + name);
+        }
+        AccessibilityNodeInfo parent = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo label = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo close = new AccessibilityNodeInfo();
+        parent.pkg = close.pkg = label.pkg = pkg;
+        parent.children.add(close);
+        parent.children.add(label);
+        close.parent = parent;
+        close.text = "×";
+        label.text = "广告";
+        SplashPolicy policy = SplashPolicy.forPackage(pkg, true);
+        check(policy.matchDelay(RULES, pkg, close, .8f) == 0, "相邻可见广告标签可确认关闭按钮");
+        label.visible = false;
+        check(policy.matchDelay(RULES, pkg, close, .8f) == Long.MAX_VALUE, "隐藏标签不作广告证据");
+        label.visible = true;
+        label.pkg = APP;
+        check(policy.matchDelay(RULES, pkg, close, .8f) == Long.MAX_VALUE, "不借用其他包的广告标签");
+        for (String id : new String[]{"home_banner", "home_ad", "iv_banner",
+                "tianmu_suspend_iv_pic", "tianmu_suspend_rl_container"}) {
+            close.id = pkg + ":id/" + id;
+            check(CampusAdPolicy.isAdSource(close)
+                    && policy.matchDelay(RULES, pkg, close, .1f) == Long.MAX_VALUE, "广告主体只提供上下文 " + id);
+        }
+    }
+
     private static void regression117() {
         List<Rule> ids = Arrays.asList(new Rule("*", Rule.TYPE_ID, "ad_close", 0, true),
                 new Rule("*", Rule.TYPE_ID, "close_ad", 0, true),
                 new Rule("*", Rule.TYPE_ID, "skip", 0, true));
         for (String id : new String[]{"download_close", "upload_close", "thread_close",
                 "close_address", "skipper", "unskippable"}) {
-            check(!RuleMatcher.matches(ids, APP, false, .1f, "", "", APP + ":id/" + id)
-                    && !RuleMatcher.campusCloseId(id), "拒绝 ID 碰撞 " + id);
+            check(!RuleMatcher.matches(ids, APP, .1f, "", "", APP + ":id/" + id)
+                    && !CampusAdPolicy.isCloseId(id), "拒绝 ID 碰撞 " + id);
         }
         for (String id : new String[]{"iv_ad_close", "close_ad_btn", "tt_splash_skip", "btnSkipAd"}) {
-            check(RuleMatcher.matches(ids, APP, false, .9f, "", "", APP + ":id/" + id), id);
+            check(RuleMatcher.matches(ids, APP, .9f, "", "", APP + ":id/" + id), id);
         }
         check(RuleMatcher.matches(Arrays.asList(new Rule(APP, Rule.TYPE_ID, "oad_cl", 0, false)),
-                APP, false, .1f, "", "", "download_close"), "保留用户自定义片段");
+                APP, .1f, "", "", "download_close"), "保留用户自定义片段");
         AccessibilityNodeInfo root = new AccessibilityNodeInfo();
         AccessibilityNodeInfo b = new AccessibilityNodeInfo();
         root.children.add(b);
@@ -205,6 +249,7 @@ public final class ScannerTest {
     }
 
     public static void main(String[] args) {
+        isolation();
         budget();
         regression117();
         campus();

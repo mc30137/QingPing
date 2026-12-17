@@ -32,13 +32,13 @@ public final class BehaviorTest {
         List<Rule> rules = Arrays.asList(new Rule("*", Rule.TYPE_TEXT, RuleMatcher.SKIP_REGEX, 0, true),
                 new Rule("*", Rule.TYPE_ID, "count_down", 0, true));
         for (String label : new String[]{"Skip 3", "4S | 跳过", "跳过 (5s)", "5s • 跳过", "关闭广告"}) {
-            check(RuleMatcher.matches(rules, "tv.danmaku.bili", false, .96f, label, null, null), label);
+            check(RuleMatcher.matches(rules, "tv.danmaku.bili", .96f, label, null, null), label);
         }
-        check(RuleMatcher.matches(rules, "tv.danmaku.bili", false, .96f, null, null,
+        check(RuleMatcher.matches(rules, "tv.danmaku.bili", .96f, null, null,
                 "tv.danmaku.bili:id/count_down"), "底部 ID");
-        check(!RuleMatcher.matches(rules, APP, false, .1f, "跳过开屏广告", null, null), "搜索建议");
-        check(!RuleMatcher.matches(rules, "com.tencent.mobileqq", true, .1f, "关闭", null, null), "QQ 隔离");
-        check(RuleMatcher.matches(rules, Rule.SPECIAL_PKG, true, .8f, "关闭", null, null), "增强");
+        check(!RuleMatcher.matches(rules, APP, .1f, "跳过开屏广告", null, null), "搜索建议");
+        check(!SplashPolicy.forPackage("com.tencent.mobileqq", true).continuous, "QQ 隔离");
+        check(SplashPolicy.forPackage(Rule.SPECIAL_PKG, true).continuous, "增强");
         check(!BlockEngine.canAct(APP, "com.android.permissioncontroller", "GrantPermissionsActivity"), "授权");
         check(!BlockEngine.canAct(APP, APP, "PermissionDialog"), "同包权限");
         check(!BlockEngine.canAct(APP, APP, "WXPayEntryActivity"), "同包支付");
@@ -88,8 +88,8 @@ public final class BehaviorTest {
             }
         }
         check(traversals == 1, "五分钟内仅一次兜底遍历");
-        check(s.takeCampusQuery(310000) && !s.takeCampusQuery(311499)
-                && s.takeCampusQuery(311500), "专属 ID 独立限频");
+        check(s.takeCloseQuery(310000) && !s.takeCloseQuery(311499)
+                && s.takeCloseQuery(311500), "专属 ID 独立限频");
         s = new SplashSession(APP, 1000, false);
         s.dispatched(1200, false);
         s.cancelButton(new SplashScanner.Target(500, 200, "pkg:id/skip", null, false));

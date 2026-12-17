@@ -9,14 +9,6 @@ import java.util.function.LongSupplier;
 
 /** 每个会话复用规则与坐标解析结果。页面信息仅限当前轮，绝不缓存系统节点。 */
 final class SplashScanner {
-    private static final String[] QUICK = {"跳过", "skip", "关闭"};
-    private static final String[] EXTRA = {"跳过", "skip", "关闭", "×", "✕", "close"};
-
-    private static final String[] CAMPUS_CLOSE_IDS = {
-            Rule.SPECIAL_PKG + ":id/tianmu_suspend_iv_close",
-            Rule.SPECIAL_PKG + ":id/ad_close"
-    };
-
     static final class Target {
         final int x, y;
         final String id;
@@ -135,69 +127,6 @@ final class SplashScanner {
         return null;
     }
 
-    static boolean campusAdSource(AccessibilityNodeInfo source) {
-        AccessibilityNodeInfo node = source;
-        try {
-            for (int depth = 0; depth < 4 && node != null; depth++) {
-                if (!Rule.SPECIAL_PKG.equals(String.valueOf(node.getPackageName()))) {
-                    return false;
-                }
-                String id = node.getViewIdResourceName();
-                if (id != null && (id.endsWith("/home_banner") || id.endsWith("/iv_banner")
-                        || id.endsWith("/home_ad") || id.contains("/tianmu_")
-                        || id.contains("/ad_") || id.contains("_ad_container")
-                        || id.contains("/tt_splash") || id.contains("/gdt_"))) {
-                    return true;
-                }
-                if ("广告".contentEquals(String.valueOf(node.getText()))
-                        || "广告".contentEquals(String.valueOf(node.getContentDescription()))) {
-                    return true;
-                }
-                AccessibilityNodeInfo parent = node.getParent();
-                if (node != source) {
-                    node.recycle();
-                }
-                node = parent;
-            }
-            return false;
-        } finally {
-            if (node != null && node != source) {
-                node.recycle();
-            }
-        }
-    }
-
-    private static boolean adContext(AccessibilityNodeInfo node) {
-        if (campusAdSource(node)) {
-            return true;
-        }
-        AccessibilityNodeInfo parent = node.getParent();
-        if (parent == null) {
-            return false;
-        }
-        try {
-            List<AccessibilityNodeInfo> labels = parent.findAccessibilityNodeInfosByText("广告");
-            if (labels == null) {
-                return false;
-            }
-            try {
-                for (AccessibilityNodeInfo label : labels) {
-                    if (label.isVisibleToUser() && ("广告".equals(String.valueOf(label.getText()))
-                            || "广告".equals(String.valueOf(label.getContentDescription())))) {
-                        return true;
-                    }
-                }
-            } finally {
-                for (AccessibilityNodeInfo label : labels) {
-                    label.recycle();
-                }
-            }
-            return false;
-        } finally {
-            parent.recycle();
-        }
-    }
-
     SplashScanner(SplashSession session, List<Rule> rules, int width, int height) {
         this(session, rules, width, height, System::nanoTime);
     }
@@ -291,13 +220,13 @@ final class SplashScanner {
         reset(now);
         scanStart = startNs;
         Target hit;
-        String[] keys = session.special ? EXTRA : QUICK;
-        for (int i = 0; i < keys.length; i++) {
+        List<String> keys = session.policy.keywords;
+        for (int i = 0; i < keys.size(); i++) {
             if (exhausted()) {
                 return null;
             }
-            String key = keys[nextKey];
-            nextKey = (nextKey + 1) % keys.length;
+            String key = keys.get(nextKey);
+            nextKey = (nextKey + 1) % keys.size();
             queries++;
             hit = first(root.findAccessibilityNodeInfosByText(key), key);
             if (hit != null) {
@@ -311,8 +240,8 @@ final class SplashScanner {
             return hit;
         }
         // 迟到的悬浮广告继续按 ID 定向查询，不重复遍历整棵树。
-        if (session.takeCampusQuery(now)) {
-            for (String id : CAMPUS_CLOSE_IDS) {
+        if (session.takeCloseQuery(now)) {
+            for (String id : session.policy.closeIds) {
                 if (exhausted()) {
                     return null;
                 }
@@ -391,7 +320,7 @@ final class SplashScanner {
         if (!target.coordinate || !session.allowsCoordinate()) {
             return false;
         }
-        for (String key : session.special ? EXTRA : QUICK) {
+        for (String key : session.policy.keywords) {
             if (first(root.findAccessibilityNodeInfosByText(key), key) != null || skipText) {
                 return false;
             }
@@ -441,17 +370,7 @@ final class SplashScanner {
         String id = node.getViewIdResourceName();
         CharSequence text = node.getText();
         CharSequence desc = node.getContentDescription();
-        if (session.special && (RuleMatcher.campusClose(text) || RuleMatcher.campusClose(desc))) {
-            boolean explicit = String.valueOf(text).contains("广告") || String.valueOf(desc).contains("广告")
-                    || "close ad".equalsIgnoreCase(String.valueOf(text))
-                    || "close ad".equalsIgnoreCase(String.valueOf(desc))
-                    || RuleMatcher.campusCloseId(id);
-            if (!explicit && !adContext(node)) {
-                return null;
-            }
-        }
-        long delay = RuleMatcher.earliestDelay(rules, session.pkg, session.special, r.top / (float) height,
-                text, desc, id);
+        long delay = session.policy.matchDelay(rules, session.pkg, node, r.top / (float) height);
         if (delay == Long.MAX_VALUE) {
             return null;
         }
