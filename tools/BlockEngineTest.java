@@ -18,10 +18,8 @@ public class BlockEngineTest {
         }
     }
 
-    private static void resetState() {
-        BlockEngine.shakeUntilMs = 0;
-        BlockEngine.lastUserClickMs = 0;
-        BlockEngine.lastAutoClickMs = 0;
+    private static JumpState resetState() {
+        return new JumpState();
     }
 
     public static void main(String[] args) {
@@ -29,98 +27,98 @@ public class BlockEngineTest {
         long now = 1000000L;
 
         // 用例 1: 百度网盘开屏期 gap=2925 手持微动跳淘宝 -> 拦截
-        resetState();
+        JumpState state = resetState();
         BlockEngine.Decision d1 = BlockEngine.onWindowSwitch(
                 "com.baidu.netdisk", "com.taobao.taobao", 2925, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         assertEquals("用例1: 百度网盘开屏期(gap=2925)跳淘宝拦截", true, d1.block);
         assertEquals("用例1原因", "开屏期广告跳转", d1.reason);
 
         // 用例 2: 运动世界校园开屏期 gap=4311 专属增强 -> 拦截
-        resetState();
+        state = resetState();
         BlockEngine.Decision d2 = BlockEngine.onWindowSwitch(
                 "com.zjwh.android_wh_physicalfitness", "com.taobao.taobao", 4311, now,
-                true, false, true, true, true
+                true, false, true, true, true, false, state
         );
         assertEquals("用例2: 运动世界校园专属开屏期(gap=4311)拦截", true, d2.block);
         assertEquals("用例2原因", "专属严格拦截", d2.reason);
 
         // 用例 3: 跳过热区误触拦截（刚自动点击跳过按钮 200ms 内跳淘宝） -> 拦截
-        resetState();
-        BlockEngine.lastAutoClickMs = now - 200;
+        state = resetState();
+        state.recordAutoClick("com.baidu.netdisk", now - 200);
         BlockEngine.Decision d3 = BlockEngine.onWindowSwitch(
                 "com.baidu.netdisk", "com.taobao.taobao", 500, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         assertEquals("用例3: 自动点击跳过后误触热区跳转拦截", true, d3.block);
         assertEquals("用例3原因", "跳过误触热区", d3.reason);
 
         // 用例 4: 防误伤 1 - 开屏期全面屏横滑切 B 站 (非广告目标) -> 放行
-        resetState();
+        state = resetState();
         BlockEngine.Decision d4 = BlockEngine.onWindowSwitch(
                 "com.youdao.dict", "tv.danmaku.bili", 1500, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         assertEquals("用例4: 开屏期切非广告应用放行", false, d4.block);
         assertEquals("用例4原因", "开屏期非广告目标", d4.reason);
 
         // 用例 5: 防误伤 2 - 淘宝/拼多多/美团跳转微信支付（即使处于摇一摇窗口+无点击+开屏期） -> 放行
-        resetState();
-        BlockEngine.shakeUntilMs = now + 2000;
+        state = resetState();
+        state.recordShake("com.taobao.taobao", now - 500);
         BlockEngine.Decision d5 = BlockEngine.onWindowSwitch(
                 "com.taobao.taobao", "com.tencent.mm", 2100, now,
-                true, true, true, false, true
+                true, true, true, false, true, false, state
         );
         assertEquals("用例5: 淘宝拉起微信支付窗口绝不拦截", false, d5.block);
         assertEquals("用例5原因", "支付或社交应用", d5.reason);
 
         // 用例 6: 防误伤 3 - 微信支付完成自动跳回淘宝（即使处于摇一摇窗口+指纹无点击+7s内） -> 放行
-        resetState();
-        BlockEngine.shakeUntilMs = now + 2000;
+        state = resetState();
+        state.recordShake("com.tencent.mm", now - 500);
         BlockEngine.Decision d6 = BlockEngine.onWindowSwitch(
                 "com.tencent.mm", "com.taobao.taobao", 3200, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         assertEquals("用例6: 微信支付完成返回淘宝绝不拦截", false, d6.block);
         assertEquals("用例6原因", "支付或社交应用", d6.reason);
 
         // 用例 6b: 第三方银行 App 支付完成返回原购物应用 (isCallerReturn=true) -> 放行
-        resetState();
+        state = resetState();
         BlockEngine.Decision d6b = BlockEngine.onWindowSwitch(
                 "com.icbc", "com.taobao.taobao", 2500, now,
-                true, false, true, false, true, true
+                true, false, true, false, true, true, state
         );
         assertEquals("用例6b: 银行App支付完成返回原应用放行", false, d6b.block);
         assertEquals("用例6b原因", "返回原应用", d6b.reason);
 
         // 用例 6c: 专属增强应用(运动世界校园)开屏广告跳支付宝活动页(非支付回跳) -> 仍拦截
-        resetState();
+        state = resetState();
         BlockEngine.Decision d6c = BlockEngine.onWindowSwitch(
                 "com.zjwh.android_wh_physicalfitness", "com.eg.android.AlipayGphone", 2800, now,
-                true, false, true, true, true, false
+                true, false, true, true, true, false, state
         );
         assertEquals("用例6c: 运动世界校园开屏广告跳支付宝活动页仍拦截", true, d6c.block);
         assertEquals("用例6c原因", "专属严格拦截", d6c.reason);
 
         // 用例 7: 防误伤 4 - 谷歌服务弹窗（GMS / Play 商店 / 谷歌搜索）弹出与返回 -> 放行
-        resetState();
-        BlockEngine.shakeUntilMs = now + 2000;
+        state = resetState();
+        state.recordShake("com.openai.chatgpt", now - 500);
         BlockEngine.Decision d7a = BlockEngine.onWindowSwitch(
                 "com.openai.chatgpt", "com.google.android.gms", 500, now,
-                true, true, true, true, true
+                true, true, true, true, true, false, state
         );
         BlockEngine.Decision d7b = BlockEngine.onWindowSwitch(
                 "com.google.android.gms", "com.openai.chatgpt", 800, now,
-                true, true, true, true, true
+                true, true, true, true, true, false, state
         );
         BlockEngine.Decision d7c = BlockEngine.onWindowSwitch(
                 "com.openai.chatgpt", "com.android.vending", 400, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         BlockEngine.Decision d7d = BlockEngine.onWindowSwitch(
                 "com.google.android.googlequicksearchbox", "com.android.chrome", 600, now,
-                true, false, true, false, true
+                true, false, true, false, true, false, state
         );
         assertEquals("用例7a: 应用弹出 Google Play 服务窗口放行", false, d7a.block);
         assertEquals("用例7b: Google Play 服务返回原应用放行", false, d7b.block);
@@ -128,11 +126,11 @@ public class BlockEngineTest {
         assertEquals("用例7d: 谷歌搜索打开浏览器放行", false, d7d.block);
 
         // 用例 8: 防误伤 5 - 摇一摇窗口下切非广告应用（如从知乎横滑切 B 站） -> 放行
-        resetState();
-        BlockEngine.shakeUntilMs = now + 2000;
+        state = resetState();
+        state.recordShake("com.zhihu.android", now - 500);
         BlockEngine.Decision d8 = BlockEngine.onWindowSwitch(
                 "com.zhihu.android", "tv.danmaku.bili", 2000, now,
-                true, false, true, false, false
+                true, false, true, false, false, false, state
         );
         assertEquals("用例8: 摇一摇窗口下切非广告应用放行", false, d8.block);
 
@@ -143,6 +141,76 @@ public class BlockEngineTest {
         assertEquals("用例9a: 系统权限弹窗识别", true, auth1);
         assertEquals("用例9b: 谷歌服务授权弹窗识别", true, auth2);
         assertEquals("用例9c: 普通应用界面不识别为授权弹窗", false, auth3);
+
+        // 用例 10: 包级隔离 - 用户点击、自动点击、摇一摇、冷却与放弃状态不跨包污染
+        state = resetState();
+        state.recordUserClick("com.app.a", now);
+        assertEquals("用例10a: A的用户点击不豁免B->C", true,
+                BlockEngine.onWindowSwitch("com.app.b", "com.taobao.taobao", 500, now + 200,
+                        true, false, true, false, true, false, state).block);
+        assertEquals("用例10b: A的用户点击在1299ms内有效", false,
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1299,
+                        true, false, true, false, true, false, state).block);
+        assertEquals("用例10c: A的用户点击在1300ms过期", true,
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1300,
+                        true, false, true, false, true, false, state).block);
+
+        state = resetState();
+        state.recordAutoClick("com.app.a", now);
+        assertEquals("用例10d: A的自动点击不触发B->C热区", false,
+                BlockEngine.onWindowSwitch("com.app.b", "tv.danmaku.bili", 500, now + 200,
+                        true, false, false, false, true, false, state).block);
+        assertEquals("用例10e: A的回声过滤在399ms内生效", false, state.recordUserClick("com.app.a", now + 399));
+        assertEquals("用例10f: B的点击不被A的自动点击过滤", true, state.recordUserClick("com.app.b", now + 200));
+        assertEquals("用例10g: A的回声过滤在400ms解除", true, state.recordUserClick("com.app.a", now + 400));
+        assertEquals("用例10h: A的自动点击热区在1499ms内生效", "跳过误触热区",
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1499,
+                        true, false, false, false, true, false, state).reason);
+        state = resetState();
+        state.recordAutoClick("com.app.a", now);
+        assertEquals("用例10i: A的自动点击热区在1500ms失效", "开屏期广告跳转",
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1500,
+                        true, false, false, false, true, false, state).reason);
+
+        state = resetState();
+        state.recordShake("com.app.a", now);
+        assertEquals("用例10j: A的摇动不触发B->C", false,
+                BlockEngine.onWindowSwitch("com.app.b", "com.taobao.taobao", 2000, now + 200,
+                        true, false, true, false, false, false, state).block);
+        assertEquals("用例10k: A的摇动在2499ms内生效", true,
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 2000, now + 2499,
+                        true, false, true, false, false, false, state).block);
+        assertEquals("用例10l: A的摇动在2500ms过期", false,
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 2000, now + 2500,
+                        true, false, true, false, false, false, state).block);
+        state.markJumpBlocked("com.app.a", now + 100);
+        assertEquals("用例10m: markJumpBlocked消费A的摇动", false, state.hasActiveShake("com.app.a", now + 200));
+
+        state = resetState();
+        state.markBackAttempt("com.app.a", now);
+        assertEquals("用例10n: A冷却不影响B->C", true,
+                BlockEngine.onWindowSwitch("com.app.b", "com.taobao.taobao", 500, now + 100,
+                        true, false, true, false, true, false, state).block);
+        assertEquals("用例10o: A在1499ms处于冷却", "冷却中",
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1499,
+                        true, false, true, false, true, false, state).reason);
+        assertEquals("用例10p: A在1500ms冷却结束", true,
+                BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1500,
+                        true, false, true, false, true, false, state).block);
+        assertEquals("用例10q: 时间回退不误判冷却", false, state.inCooldown("com.app.a", now - 1));
+
+        state = resetState();
+        state.markAbandoned("com.app.a", "com.taobao.taobao", now);
+        BlockEngine.Decision abandoned = BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 2000,
+                true, false, true, false, true, false, state);
+        assertEquals("用例10r: 已放弃目标不再重拦", false, abandoned.block);
+        assertEquals("用例10r原因", "已放弃拦截", abandoned.reason);
+        assertEquals("用例10s: 同来源跳其他目标仍拦截", true,
+                BlockEngine.onWindowSwitch("com.app.a", "com.jingdong.app.mall", 500, now + 2000,
+                        true, false, true, false, true, false, state).block);
+        assertEquals("用例10t: 不同来源跳同目标仍拦截", true,
+                BlockEngine.onWindowSwitch("com.app.b", "com.taobao.taobao", 500, now + 2000,
+                        true, false, true, false, true, false, state).block);
 
         System.out.println("\n测试结果: " + passed + " 通过, " + failed + " 失败");
         if (failed > 0) {

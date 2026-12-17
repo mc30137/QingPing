@@ -210,7 +210,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
         if (motion && now - lastShakeAt > 700) {
             lastShakeAt = now;
             // 无法屏蔽其他应用的传感器读取，只能在检测到摇动/转动后开一个严格拦截窗口
-            BlockEngine.shakeUntilMs = now + BlockEngine.SHAKE_WINDOW_MS;
+            ClearScreenService.onShakeDetected(now);
         }
     }
 

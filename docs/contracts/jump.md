@@ -4,15 +4,16 @@
 
 ## 状态归属
 
-- ClearScreenService.onAccessibilityEvent 拦下授权事件，窗口状态交给 WindowTracker.onState。只有有效状态事件能提交 lastPkg、lastWindowAt。被拦目标不得提前成为来源。
-- BlockEngine.onWindowSwitch 负责判定。点击由 ClearScreenService 写入 lastUserClickMs、lastAutoClickMs，摇动由 KeepAliveService 写入 shakeUntilMs。markBackAttempt 和 markJumpBlocked 更新冷却。它们目前是进程级时间戳，重构前先列读写方，避免跨包错误继承。
-- ClearScreenService.checkJump 反复核对活动包、窗口、交互状态和输入法。JumpController.observe 返回 WAIT、BACK、CONFIRM 或 CANCEL。系统接受 BACK 后还要重新观察到来源包才记账。派发失败、仅残留事件或转入第三包均不能单独作为成功证据。
+- `ClearScreenService.onAccessibilityEvent` 拦下授权事件，窗口状态交给 `WindowTracker.onState`。只有有效状态事件能提交 `lastPkg`、`lastWindowAt`。被拦目标不得提前成为来源。
+- `JumpState` 持有包级交互、冷却与放弃状态：`userClick`、`autoClick`、`shake`、`cooldown` 与 `abandoned(from, target)`，均带单调时间保护，提交新包时自动清理旧包交互状态。`BlockEngine.onWindowSwitch` 保持无状态纯判定。
+- `ClearScreenService` 通过 `onUserClick`、`onAutoClick`、`onShakeDetected` 写入 `JumpState`，不再使用进程级静态可变时间戳。
+- `JumpCoordinator` 负责 BACK 派发、轮询、人工介入/桌面/第三方打断取消及失败恢复：两次 BACK 失败或已派发 BACK 后超时均标记 `abandoned(from, target)` 并立即停止轮询；不凭空改写 `lastPkg`，等后续有效窗口事件恢复来源归属（且不误开开屏扫描）。
+- 仅瞬时 `systemui` 浮层保留当前跳转监控；桌面、授权框、输入法与第三方包均取消监控。
 - 现有校园严格策略只允许白名单来源。层级补查只能复核前台，不得借机提交跨包状态。保持授权、支付、正常返回原调用方的豁免。
 
 ## 下一轮回归建议
 
-1. A 中用户点击或自动手势后，很快进入 B 再跳 C。验证各个时间窗的来源归属，覆盖冷却临界值。
-2. 目标根节点延迟出现、第一次 BACK 失败、两次失败、超时、用户介入、真实返回。检查后续有效窗口是否恢复正确来源，不能凭空改写 lastPkg。
-3. 桌面正常打开校园、关闭增强、微信支付回跳和系统权限框必须保留。不要使用真实支付操作测试。
+1. 真机安装 v1.20 后，按 [测试契约](testing.md) 弹窗提醒解锁并核对冷启动跳过、跳转返回及跨应用切换日志。
+2. 运动世界校园随机强制跳转仍暂缓处理，等真实复现后再采样分析。
 
-参考 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)。
+参考 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)、[跳转协调测试](../../tools/JumpCoordinatorTest.java)。

@@ -24,14 +24,6 @@ public final class BlockEngine {
     public static final long SHAKE_WINDOW_MS = 2500;        // 摇一摇后的加强窗口
     public static final long BLOCK_COOLDOWN_MS = 1500;      // 连续 BACK 之间的冷却
 
-    /** 由前台服务的加速度传感器写入：摇动发生时刻 + 窗口时长 */
-    public static volatile long shakeUntilMs = 0;
-    /** 由无障碍服务的 TYPE_VIEW_CLICKED 写入（已排除自身手势点击） */
-    public static volatile long lastUserClickMs = 0;
-    /** 由清屏 dispatchGesture 派发触摸成功时写入 */
-    public static volatile long lastAutoClickMs = 0;
-    private static volatile long lastJumpBlockMs = 0;
-
     /** 系统界面 / 桌面 / 输入法 / 谷歌服务 / 账号与权限组件 / 本应用：这些窗口切换绝不参与跳转拦截，也不做开屏扫描 */
     private static final Set<String> EXCLUDED = new HashSet<>(Arrays.asList(
             "android", "com.android.systemui", "com.qingping.clean",
@@ -254,6 +246,15 @@ public final class BlockEngine {
                                           boolean jumpEnabled, boolean strict,
                                           boolean shakeGuard, boolean special,
                                           boolean inSplashGuard, boolean isCallerReturn) {
+        return onWindowSwitch(from, to, gapMs, now, jumpEnabled, strict, shakeGuard, special,
+                inSplashGuard, isCallerReturn, null);
+    }
+
+    static Decision onWindowSwitch(String from, String to, long gapMs, long now,
+                                   boolean jumpEnabled, boolean strict,
+                                   boolean shakeGuard, boolean special,
+                                   boolean inSplashGuard, boolean isCallerReturn,
+                                   JumpState state) {
         special = special && SPECIAL_PKG.equals(from);
         if (!jumpEnabled) {
             return new Decision(false, "已关闭");
@@ -270,12 +271,15 @@ public final class BlockEngine {
         if (isPaymentOrSocialPkg(from) || (!special && isPaymentOrSocialPkg(to))) {
             return new Decision(false, "支付或社交应用");
         }
-        if (lastJumpBlockMs != 0 && now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
+        if (state != null && state.isAbandoned(from, to)) {
+            return new Decision(false, "已放弃拦截");
+        }
+        if (state != null && state.inCooldown(from, now)) {
             return new Decision(false, "冷却中");
         }
 
         // ① 刚刚由清屏自动点击跳过按钮后 1.5s 内跨包跳向广告目标 = 点偏热区，直接拦截
-        boolean recentAutoClick = lastAutoClickMs != 0 && now - lastAutoClickMs < AUTO_CLICK_JUMP_MS;
+        boolean recentAutoClick = state != null && state.hasRecentAutoClick(from, now);
         if (inSplashGuard && recentAutoClick && (isSplashAdTarget(to) || special)) {
             return new Decision(true, "跳过误触热区");
         }
@@ -290,10 +294,12 @@ public final class BlockEngine {
             return new Decision(true, "专属严格拦截");
         }
 
-        boolean recentUserClick = lastUserClickMs != 0 && now - lastUserClickMs < USER_CLICK_GRACE_MS;
+        boolean recentUserClick = state != null
+                && (state.hasRecentUserClick(from, now) || state.hasAbandonedUserClick(from, now));
 
         // ③ 摇一摇窗口：仅拦截跳向广告目标（或开启严格模式），绝不误伤正常应用切换与支付弹窗
-        if (shakeGuard && now < shakeUntilMs && !recentUserClick
+        boolean activeShake = state != null && state.hasActiveShake(from, now);
+        if (shakeGuard && activeShake && !recentUserClick
                 && (isSplashAdTarget(to) || strict)) {
             return new Decision(true, "摇一摇窗口");
         }
@@ -326,15 +332,5 @@ public final class BlockEngine {
             return new Decision(true, "严格模式");
         }
         return new Decision(false, "不匹配");
-    }
-
-    // 冷却限制 BACK 的派发频率，即使失败也不能连续重开重试窗口。
-    static void markBackAttempt(long now) {
-        lastJumpBlockMs = now;
-    }
-
-    public static void markJumpBlocked(long now) {
-        lastJumpBlockMs = now;
-        shakeUntilMs = 0;   // 一次摇动只消费一次，避免连按返回
     }
 }

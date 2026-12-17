@@ -9,7 +9,7 @@
 | 需求 | 先读 | 入口 | 回归 |
 |---|---|---|---|
 | 漏跳、重复点击、误记账 | [开屏](docs/contracts/splash.md) | ClearScreenService.openSplash → SplashController.Run → SplashSession | SplashControllerTest、ScannerTest |
-| 跨包误返回、摇动、支付 | [跳转](docs/contracts/jump.md) | WindowTracker.onState → BlockEngine.onWindowSwitch → ClearScreenService.checkJump | WindowTest、BlockEngineTest、BehaviorTest |
+| 跨包误返回、摇动、支付 | [跳转](docs/contracts/jump.md) | WindowTracker.onState → BlockEngine.onWindowSwitch → JumpCoordinator.start | WindowTest、BlockEngineTest、BehaviorTest、JumpCoordinatorTest |
 | 熄屏、热启动、重复补扫 | [解锁](docs/contracts/unlock.md) | ScreenReceiver → UnlockController → probeForeground | WindowTest、SplashControllerTest |
 | 校园悬浮广告、白名单隔离 | [校园](docs/contracts/campus.md) | SplashPolicy.forPackage → CampusAdPolicy.matchDelay | ScannerTest、SplashControllerTest |
 | 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleStore → SplashScanner → RuleMatcher | BehaviorTest、ScannerTest |

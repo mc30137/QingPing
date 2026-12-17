@@ -79,7 +79,7 @@ public final class WindowTest {
         String sport = BlockEngine.SPECIAL_PKG;
         state(w, TARGET, 1000);
         check(state(w, sport, 10000).action == START, "从商业应用进入校园");
-        BlockEngine.lastUserClickMs = 19900;
+        w.onUserClick(sport, 19900);
         check(state(w, TARGET, 20000).action == BLOCK, "首页横幅回跳上个商业包");
         check(w.campusTarget(TARGET) && !w.campusTarget(AUTH), "无状态事件的目标过滤");
         check(state(w, "com.xiaomi.market", 400000).action == BLOCK, "五分钟后商店跳转");
@@ -97,7 +97,38 @@ public final class WindowTest {
         w.campusAdInteraction(11000);
         check(state(w, "com.example.other", 20000).action == START, "交互过期不滥拦");
         check(!w.campusTarget(TARGET), "离开校园后不影响其他包");
-        BlockEngine.lastUserClickMs = 0;
+    }
+
+    private static void isolation() {
+        WindowTracker w = new WindowTracker();
+        String other = "com.example.b";
+        state(w, APP, 1000);
+        check(w.onUserClick(APP, 1500), "A内记录用户点击");
+        check(state(w, other, 1800).action == START, "切入B");
+        check(state(w, TARGET, 2200).action == BLOCK, "A内点击不豁免B到C的跳转");
+
+        w = new WindowTracker();
+        state(w, APP, 1000);
+        w.onAutoClick(APP, 1200);
+        check(state(w, other, 1300).action == START, "自动点击后切入B");
+        check(w.onUserClick(other, 1400), "B内点击不被A的自动点击回声过滤");
+        check(state(w, "tv.danmaku.bili", 1500).action == START, "A的自动点击不触发B的热区误判");
+
+        w = new WindowTracker();
+        state(w, APP, 1000);
+        w.onShake(1200);
+        check(state(w, other, 1500).action == START, "摇动后切入B");
+        SplashSession sB = new SplashSession(other, 1500, false);
+        sB.confirmedAt = 1500;
+        check(w.onState(TARGET, "MainActivity", 3050, sB, SETTINGS).action == START, "A的摇动状态不继承到B");
+
+        w = new WindowTracker();
+        state(w, HOME, 1000);
+        check(w.onUserClick(HOME, 1100), "桌面点击");
+        check(state(w, BlockEngine.SPECIAL_PKG, 1200).action == START, "桌面打开校园保留增强");
+        check(w.onState("com.tencent.mm", "WalletPay", 1400, null, SETTINGS).action != BLOCK, "微信收银台保留豁免");
+        check(state(w, BlockEngine.SPECIAL_PKG, 2000).action == KEEP, "微信支付回跳校园保留豁免");
+        check(w.onState(AUTH, "GrantPermissionsActivity", 2200, null, SETTINGS).action == IGNORE, "系统权限框保留豁免");
     }
 
     private static final class Queue implements UnlockController.Tasks {
@@ -171,6 +202,7 @@ public final class WindowTest {
     public static void main(String[] args) {
         windows();
         campus();
+        isolation();
         unlock();
         System.out.println("WindowTest passed: " + checks);
     }

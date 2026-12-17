@@ -10,7 +10,7 @@
 
 ## 项目概览
 
-包名 `com.qingping.clean`，当前版本 v1.19（versionCode 20）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
+包名 `com.qingping.clean`，当前版本 v1.20（versionCode 21）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
 
 ## 环境与命令（Windows）
 
@@ -49,8 +49,8 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 | `WindowTracker.java` | 跨包状态、开屏防护、层级变化和解锁开窗判定 |
 | `ScreenReceiver.java` / `UnlockController.java` | 屏幕广播、熄屏计时、解锁探测与去重 |
 | `SplashSession.java` / `SplashScanner.java` | 每次开屏的状态和确认、快速查询与受限兜底遍历 |
-| `RuleMatcher.java` / `JumpController.java` | 控件强弱特征、BACK 派发与返回确认 |
-| `BlockEngine.java` | 纯 Java 判定逻辑：跳转窗口、系统窗口白名单、授权窗口识别（可单独编译做单元验证） |
+| `RuleMatcher.java` / `JumpController.java` / `JumpCoordinator.java` | 控件强弱特征、BACK 派发、返回轮询协调与失败/超时/人工介入恢复 |
+| `BlockEngine.java` / `JumpState.java` | 纯 Java 无状态跳转判定逻辑与包级交互/冷却/放弃状态（可单独编译做单元验证） |
 | `RuleStore.java` / `Rule.java` | 内置规则 + 自定义规则 + 两类包名白名单（图片广告坐标、应用专属增强） |
 | `StatsDb.java` | SQLite：`stats` 按包汇总 + `events` 明细（含 `how` / `shot` 列，DB v2） |
 | `StatsRecorder.java` | 串行处理统计写入、清空和守护通知刷新 |

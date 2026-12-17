@@ -22,7 +22,7 @@ final class JumpController {
     }
 
     Step observe(long now, String active) {
-        if (done || now - start >= BlockEngine.BLOCK_COOLDOWN_MS) {
+        if (done || now < start || now - start >= BlockEngine.BLOCK_COOLDOWN_MS) {
             done = true;
             return Step.CANCEL;
         }
@@ -55,5 +55,17 @@ final class JumpController {
         if (!sent && attempts >= 2) {
             done = true;
         }
+    }
+
+    boolean isDone() {
+        return done;
+    }
+
+    boolean wasSent() {
+        return sent;
+    }
+
+    int attempts() {
+        return attempts;
     }
 }

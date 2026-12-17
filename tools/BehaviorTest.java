@@ -125,11 +125,12 @@ public final class BehaviorTest {
         check(j.observe(1100, "com.android.permissioncontroller") == JumpController.Step.CANCEL, "权限弹窗");
         j = new JumpController(APP, TARGET, "", 1000);
         check(j.observe(2600, TARGET) == JumpController.Step.CANCEL, "超时放弃");
-        BlockEngine.markBackAttempt(20000);
+        JumpState state = new JumpState();
+        state.markBackAttempt(APP, 20000);
         check(!BlockEngine.onWindowSwitch(APP, TARGET, 900, 20900,
-                true, false, true, false, true).block, "失败冷却");
+                true, false, true, false, true, false, state).block, "失败冷却");
         check(BlockEngine.onWindowSwitch(APP, TARGET, 1800, 21800,
-                true, false, true, false, true).block, "冷却结束");
+                true, false, true, false, true, false, state).block, "冷却结束");
     }
 
     public static void main(String[] args) {

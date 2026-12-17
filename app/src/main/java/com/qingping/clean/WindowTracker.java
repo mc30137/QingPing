@@ -9,12 +9,46 @@ final class WindowTracker {
     static final long SPLASH_MS = 12_000;
     static final long SPECIAL_MS = 300_000;
     private final Map<String, Long> windowEnter = new HashMap<>();
+    private final JumpState jumpState;
     private String lastPkg;
     private long lastWindowAt;
     private String prevPkg;
     private long prevPkgSwitchAt;
     private long lastWinCheckAt;
     private long campusAdAt = -1;
+
+    WindowTracker() {
+        this(new JumpState());
+    }
+
+    WindowTracker(JumpState state) {
+        this.jumpState = state;
+    }
+
+    JumpState jumpState() {
+        return jumpState;
+    }
+
+    String currentPkg() {
+        return lastPkg;
+    }
+
+    boolean onUserClick(String pkg, long now) {
+        if (protectedWindow()) {
+            return false;
+        }
+        return jumpState.recordUserClick(pkg, now);
+    }
+
+    void onAutoClick(String pkg, long now) {
+        jumpState.recordAutoClick(pkg, now);
+    }
+
+    void onShake(long now) {
+        if (!protectedWindow() && lastPkg != null) {
+            jumpState.recordShake(lastPkg, now);
+        }
+    }
 
     boolean campusForeground() {
         return BlockEngine.SPECIAL_PKG.equals(lastPkg);
@@ -71,6 +105,10 @@ final class WindowTracker {
             this.returning = returning;
             this.decision = decision;
         }
+    }
+
+    static boolean isSystemUiWindow(String pkg) {
+        return pkg != null && pkg.toLowerCase(Locale.ROOT).contains("systemui");
     }
 
     static boolean systemUi(String pkg) {
@@ -140,6 +178,7 @@ final class WindowTracker {
         }
         // 仅在真实解锁、已读到另一个可扫描的活动窗口后清理旧保护。
         protectedPkg = null;
+        jumpState.clearAbandoned();
         Long last = windowEnter.get(fg);
         if (last != null && now - last < UnlockController.PROBE_WINDOW_MS + 1500) {
             return Probe.ALREADY_OPEN;
@@ -161,6 +200,7 @@ final class WindowTracker {
         long gap = now - lastWindowAt;
         boolean payment = BlockEngine.isPaymentOrAuthWindow(pkg, className);
         boolean back = payment || returning(pkg, now);
+        boolean recoveringAbandoned = changed && from != null && jumpState.isAbandoned(from, pkg);
         BlockEngine.Decision decision = null;
         if (changed && from != null) {
             boolean enhanced = options.enhanced && campusForeground();
@@ -170,7 +210,8 @@ final class WindowTracker {
                 back = false;
             }
             decision = BlockEngine.onWindowSwitch(from, pkg, gap, now, options.jump,
-                    options.strict, options.shake, enhanced, guarded(now, active) || adClick, back);
+                    options.strict, options.shake, enhanced, guarded(now, active) || adClick,
+                    back, jumpState);
             if (decision.block) {
                 return new Change(Action.BLOCK, from, gap, back, decision);
             }
@@ -182,7 +223,10 @@ final class WindowTracker {
             prevPkg = from;
             prevPkgSwitchAt = now;
         }
-        if (changed) {
+        if (!changed) {
+            jumpState.clearAbandoned();
+        } else {
+            jumpState.onWindowCommitted(pkg);
             campusAdAt = -1;
         }
         lastPkg = pkg;
@@ -190,7 +234,8 @@ final class WindowTracker {
         Action action = changed && active != null && !active.pkg.equals(pkg)
                 ? Action.LEAVE : Action.KEEP;
         boolean resumeCampus = !changed && options.enhanced && campusForeground() && active == null;
-        if ((changed || resumeCampus) && !BlockEngine.suppressReturnScan(from, back, payment)
+        if ((changed || resumeCampus) && !recoveringAbandoned
+                && !BlockEngine.suppressReturnScan(from, back, payment)
                 && scanAllowed(pkg, className) && !scanning(pkg, active, now)) {
             if (changed) {
                 open(pkg, now);
