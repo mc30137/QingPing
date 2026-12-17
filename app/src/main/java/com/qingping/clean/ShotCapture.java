@@ -67,9 +67,14 @@ public final class ShotCapture {
     }
 
     public void capture(final String path) {
-        if (!supported() || path == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || path == null) {
             return;
         }
+        captureApi30(path);
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private void captureApi30(final String path) {
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, EXEC,
                     new AccessibilityService.TakeScreenshotCallback() {

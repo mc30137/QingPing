@@ -9,6 +9,8 @@ import java.util.Set;
  * 误触跳转的判据是「窗口在开屏期或极短时间内跨包切换，且没有用户点击事件，且目标是广告落地页」。
  */
 public final class BlockEngine {
+    static final String SPECIAL_PKG = "com.zjwh.android_wh_physicalfitness";
+
     private BlockEngine() {
     }
 
@@ -128,6 +130,22 @@ public final class BlockEngine {
         return "com.tencent.mm".equals(pkg);
     }
 
+    /** 桌面是一次新的启动入口。系统组件和支付回跳仍沿用原来的保护。 */
+    static boolean isLauncher(String pkg) {
+        return pkg != null && ("com.miui.home".equals(pkg)
+                || pkg.toLowerCase(java.util.Locale.ROOT).contains("launcher"));
+    }
+
+    static boolean isCallerReturn(String from, String to, String previous, long elapsed) {
+        return from != null && to != null && !from.equals(to) && to.equals(previous)
+                && elapsed >= 0 && elapsed < 180_000 && !isLauncher(from);
+    }
+
+    static boolean suppressReturnScan(String from, boolean callerReturn, boolean paymentWindow) {
+        return paymentWindow || (callerReturn && !isLauncher(from)
+                && (isPaymentOrSocialPkg(from) || isExcluded(from)));
+    }
+
     public static boolean isPaymentOrSocialPkg(String pkg) {
         return pkg != null && PAYMENT_AND_SOCIAL_PKGS.contains(pkg);
     }
@@ -178,6 +196,11 @@ public final class BlockEngine {
             }
         }
         return false;
+    }
+
+    static boolean canAct(String expected, String active, CharSequence cls) {
+        return expected != null && expected.equals(active) && !isExcluded(active)
+                && !isAuthPrompt(active, cls) && !isPaymentOrAuthWindow(active, cls);
     }
 
     public static boolean isAlwaysJumpTarget(String pkg) {
@@ -231,6 +254,7 @@ public final class BlockEngine {
                                           boolean jumpEnabled, boolean strict,
                                           boolean shakeGuard, boolean special,
                                           boolean inSplashGuard, boolean isCallerReturn) {
+        special = special && SPECIAL_PKG.equals(from);
         if (!jumpEnabled) {
             return new Decision(false, "已关闭");
         }
@@ -246,12 +270,12 @@ public final class BlockEngine {
         if (isPaymentOrSocialPkg(from) || (!special && isPaymentOrSocialPkg(to))) {
             return new Decision(false, "支付或社交应用");
         }
-        if (now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
+        if (lastJumpBlockMs != 0 && now - lastJumpBlockMs < BLOCK_COOLDOWN_MS) {
             return new Decision(false, "冷却中");
         }
 
         // ① 刚刚由清屏自动点击跳过按钮后 1.5s 内跨包跳向广告目标 = 点偏热区，直接拦截
-        boolean recentAutoClick = now - lastAutoClickMs < AUTO_CLICK_JUMP_MS;
+        boolean recentAutoClick = lastAutoClickMs != 0 && now - lastAutoClickMs < AUTO_CLICK_JUMP_MS;
         if (inSplashGuard && recentAutoClick && (isSplashAdTarget(to) || special)) {
             return new Decision(true, "跳过误触热区");
         }
@@ -261,7 +285,7 @@ public final class BlockEngine {
             return new Decision(true, "专属严格拦截");
         }
 
-        boolean recentUserClick = now - lastUserClickMs < USER_CLICK_GRACE_MS;
+        boolean recentUserClick = lastUserClickMs != 0 && now - lastUserClickMs < USER_CLICK_GRACE_MS;
 
         // ③ 摇一摇窗口：仅拦截跳向广告目标（或开启严格模式），绝不误伤正常应用切换与支付弹窗
         if (shakeGuard && now < shakeUntilMs && !recentUserClick
@@ -299,8 +323,13 @@ public final class BlockEngine {
         return new Decision(false, "不匹配");
     }
 
-    public static void markJumpBlocked() {
-        lastJumpBlockMs = System.currentTimeMillis();
+    // 冷却限制 BACK 的派发频率，即使失败也不能连续重开重试窗口。
+    static void markBackAttempt(long now) {
+        lastJumpBlockMs = now;
+    }
+
+    public static void markJumpBlocked(long now) {
+        lastJumpBlockMs = now;
         shakeUntilMs = 0;   // 一次摇动只消费一次，避免连按返回
     }
 }

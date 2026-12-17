@@ -206,7 +206,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
         boolean motion = event.sensor.getType() == Sensor.TYPE_GYROSCOPE
                 ? magnitude > ROTATE_THRESHOLD
                 : magnitude > SHAKE_THRESHOLD;
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (motion && now - lastShakeAt > 700) {
             lastShakeAt = now;
             // 无法屏蔽其他应用的传感器读取，只能在检测到摇动/转动后开一个严格拦截窗口

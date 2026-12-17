@@ -3,6 +3,7 @@ package com.qingping.clean;
 import android.content.Context;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ public final class RuleStore {
         // 完全匹配：跳过按钮文字，覆盖「跳过」「Skip 3」「4S | 跳过」「跳过 (5s)」「5s • 跳过」等常见倒计时形态。
         // 用完全匹配与前后边界限定，防止搜索建议里的「跳过开屏广告」、正文标题中的英文单词被误点。
         list.add(new Rule(Rule.ANY, Rule.TYPE_TEXT,
-                "^(?:(?:跳过|跳过广告|点击跳过|关闭广告|关闭该广告|skip|skip\\s*ad)[\\s|•·/-]*(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})?|(?:\\(?\\d{1,2}(?:\\s*s|秒)?\\)?|\\d{1,2})[\\s|•·/-]*(?:跳过|skip))$", 0, true));
+                RuleMatcher.SKIP_REGEX, 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "splash_skip", 0, true));
         list.add(new Rule(Rule.ANY, Rule.TYPE_ID, "tt_splash_skip", 0, true));
@@ -65,7 +66,7 @@ public final class RuleStore {
 
     /** 运动世界校园：广告形态多变，默认给它一条可删除的「应用专属增强」白名单规则。 */
     public static final String SPECIAL_PKG_DEFAULT =
-            "com.zjwh.android_wh_physicalfitness";
+            Rule.SPECIAL_PKG;
 
     public static void ensureDefaultSpecialRule(Context c) {
         if (Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false)) {
@@ -91,8 +92,7 @@ public final class RuleStore {
     public static Set<String> specialPkgs(Context c) {
         Set<String> out = new HashSet<>();
         for (Rule r : custom(c)) {
-            if (r.type == Rule.TYPE_SPECIAL_PKG && r.pkg != null
-                    && !r.pkg.isEmpty() && !Rule.ANY.equals(r.pkg)) {
+            if (r.type == Rule.TYPE_SPECIAL_PKG && Rule.validScope(r.type, r.pkg)) {
                 out.add(r.pkg);
             }
         }
@@ -110,7 +110,7 @@ public final class RuleStore {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o != null) {
-                    out.add(Rule.fromJson(o));
+                    out.add(fromJson(o));
                 }
             }
         } catch (Exception ignored) {
@@ -151,10 +151,31 @@ public final class RuleStore {
         JSONArray arr = new JSONArray();
         for (Rule r : list) {
             try {
-                arr.put(r.toJson());
+                arr.put(toJson(r));
             } catch (Exception ignored) {
             }
         }
         Prefs.setStr(c, Prefs.K_RULES, arr.toString());
+    }
+
+    private static JSONObject toJson(Rule r) throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("id", r.id);
+        o.put("pkg", r.pkg);
+        o.put("type", r.type);
+        o.put("value", r.value);
+        o.put("delay", r.delayMs);
+        return o;
+    }
+
+    private static Rule fromJson(JSONObject o) {
+        Rule r = new Rule();
+        r.id = o.optLong("id", System.nanoTime());
+        r.pkg = o.optString("pkg", Rule.ANY);
+        r.type = o.optInt("type", Rule.TYPE_TEXT);
+        r.value = o.optString("value", "");
+        r.delayMs = o.optLong("delay", 0);
+        r.builtin = false;
+        return r;
     }
 }

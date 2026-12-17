@@ -57,16 +57,14 @@
 系统窗口事件 (AccessibilityEvent)
         │
         ▼
-ClearScreenService ── 节流 120ms / 每包 ── 进入应用后 12 秒内、最多 400 节点
+ClearScreenService ── 前台窗口复查、120ms 节流
         │
-        ├─ 文字 / ID 规则命中 ── ACTION_CLICK ─┐
-        ├─ 坐标规则命中 ─── dispatchGesture ──┤
-        └─ 跨包瞬时切换 ── BlockEngine 判定 ─┼── GLOBAL_ACTION_BACK
-                                             │
-                                             ▼
-                                   StatsDb (SQLite, 按包名 + 明细)
-                                             │
-                       ┌─────────────────────┼─────────────────────┐
+        ├─ SplashScanner + RuleMatcher → dispatchGesture
+        │    ├─ 文字 / ID → SplashSession 连续两次确认消失 → StatsDb
+        │    └─ 指定包名坐标 → 单次手势，结果无法核实，不计数
+        └─ BlockEngine + JumpController → BACK → 确认来源包 → StatsDb
+                                                        │
+                       ┌─────────────────────┬──────────┴──────────┐
                        ▼                     ▼                     ▼
                   MainActivity          StatsActivity        常驻通知
                   开关 / 概览        按 APP 统计 / CSV 导出    累计次数
@@ -79,7 +77,9 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 
 | 文件 | 职责 |
 | --- | --- |
-| `ClearScreenService.java` | 开屏跳过、跳转返回、节点遍历与点击兜底 |
+| `ClearScreenService.java` | 窗口事件、轮询、解锁探测、Android 操作和统计入口 |
+| `SplashSession.java` / `SplashScanner.java` | 开屏状态、节点查询、重试和成功确认 |
+| `RuleMatcher.java` / `JumpController.java` | 控件匹配、跨包返回与结果确认 |
 | `BlockEngine.java` | 纯 Java 跳转判定（排除用户主动点击、系统窗口、冷却） |
 | `Rule.java` / `RuleStore.java` | 文字正则 / 控件 ID 片段 / 绝对坐标 / 图片广告千分比坐标 / 应用专属增强白名单，内置 + 自定义 |
 | `StatsDb.java` | 按包名汇总表 + 最近 500 条明细（含拦截方式与截图路径），事务写入 |
@@ -93,7 +93,7 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | `AccessibilityUtil.java` / `VendorSettings.java` | 无障碍状态检查、厂商自启动页跳转 |
 | `tools/verify_project.py` | 离线一致性自检脚本 |
 
-防误伤设计：只在进入应用后的 12 秒开屏窗口内扫描（v1.5 起）；文本长度 ≤ 16 且控件面积小于屏幕 60%×30%；命中节点必须位于屏幕上半部，中部另需「极短且完全匹配」的文字或明确的 skip ID（v1.6 起）；发现聚焦输入框则整棵树不点；同一应用 120ms 节流、成功后 3 秒冷却；跳转拦截 1.5 秒冷却；桌面 / 输入法 / 系统 UI / 本应用全部排除；刚发生过 `TYPE_VIEW_CLICKED` 就不拦截。
+普通应用的扫描窗口为 12 秒。优先用系统查询，进入 2 秒后最多补一次 120 节点的遍历。只有强特征文字或明确的跳过 ID 可以出现在屏幕下方。权限窗口、聚焦输入框及锁屏期间禁止点击。运动世界校园的专属规则沿用 5 分钟窗口和独立遍历预算。
 
 ---
 
@@ -114,7 +114,7 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | 隐藏常驻通知 | ❌ 系统禁止 | 前台服务通知由系统强制展示，用户只能降级其重要性或拒绝通知权限（服务仍在） |
 | 拦截通知栏广告、锁屏广告、系统级广告 | ❌ 受限 | 无障碍服务只作用于窗口内容，且锁屏 / 安全窗口不提供控件树 |
 | 拦截自绘 / FLAG_SECURE / 银行类应用 | ❌ 受限 | 拿不到节点或被应用主动规避，出于安全也不建议处理 |
-| 统计「广告实际展示次数」 | ❌ 口径不同 | 统计的是**本服务实际执行了点击 / 返回动作的次数**，不是广告曝光量 |
+| 统计「广告实际展示次数」 | ❌ 无法直接观测 | v1.14 仅累计已确认的按钮消失或回到来源应用，历史记录不重算 |
 | 上架 Google Play | ❌ 政策禁止 | 无障碍服务非辅助用途会被拒 |
 
 ---
@@ -131,11 +131,15 @@ BootReceiver：BOOT_COMPLETED / QUICKBOOT / MY_PACKAGE_REPLACED 拉起守护服�
 | SDK 组件 | `platforms\android-34`、`build-tools\34.0.0`、`build-tools\33.0.1`、`cmdline-tools\latest` |
 | Gradle | `%LOCALAPPDATA%\Android\Toolchain\gradle-dist\gradle-8.2`（腾讯镜像下载） |
 | 网络 | 直连可用：`services.gradle.org`、腾讯云、清华镜像；`dl.google.com` 需走 Clash 代理 `http://127.0.0.1:7897`，已写入用户级 `%USERPROFILE%\.gradle\gradle.properties` |
-| 预编译 APK | `qingping-v1.12-debug.apk`（不到 100 KB，v2 签名，包名 `com.qingping.clean`，versionName 1.12，minSdk 26 / targetSdk 34，**无 INTERNET 权限**） |
+| 构建产物 | `app/build/outputs/apk/debug/app-debug.apk` |
 
-**安装到手机**（手机需开启 USB 调试并接受 RSA 授权）：
+**构建与安装**（仅最后一步需要连接已授权的手机）
 
 ```
+py tools/verify_project.py
+py tools/test_behavior.py
+.\gradlew assembleDebug --no-daemon --console=plain
+.\gradlew :app:lintDebug --no-daemon --console=plain
 powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 ```
 
@@ -497,6 +501,14 @@ v1.4 的四层防误触（聚焦输入框探测、完全匹配文字正则、位
 
 **使用提醒**：如果以后又发现「完全不拦了」，先看主界面是否显示「运行中」，或执行 `adb shell settings get secure enabled_accessibility_services` 确认清屏还在列表里。勿扰模式会静音巡检通知，建议在系统「勿扰模式 → 通知」里给清屏的告警加豁免。
 
+### v1.14（versionCode 15）开屏会话与动作确认
+
+- 每轮开屏单独管理兜底遍历、点击次数、手势回调和截图。普通应用在 2 秒后最多遍历一次。配置较长的图片广告延迟时，推迟到规则可用时采样，不沿用旧页面的节点数。
+- 执行手势前复查窗口、包名、输入焦点和候选控件。只用 `dispatchGesture`，移除并行 `ACTION_CLICK`。手势完成后，两次有效扫描都找不到跳过节点才计数。只靠控件 ID 命中的按钮按完整 ID 复查。四次尝试后仍可见、取消、复查失败均不直接记成功。
+- 绝对坐标与图片坐标都要求具体包名。历史通配规则仍在列表中，但已停用。每次开屏最多派发一次坐标手势，无法核实的坐标点击不计成功，也不关联测试截图。旧版累计数据保留。
+- `BACK` 仅针对当前可确认的目标包。重试有时间和次数上限，确认已回到来源包才统计。重新从桌面打开同一个应用会开启扫描，支付与授权回跳仍受保护。
+- `tools/test_behavior.py` 用 JDK 17 运行跳转、会话和控件树测试。`tools/stubs` 仅在本机测试时参与编译。模拟节点不能替代厂商 ROM 的真机验证。
+
 ### 在别的机器上手动搭建
 
 > `local.properties`（`sdk.dir` 指向本机 SDK）与用户级 `.gradle\gradle.properties`（代理设置）是本机专用配置，换机器时删除或改写即可。
@@ -530,11 +542,11 @@ v1.4 的四层防误触（聚焦输入框探测、完全匹配文字正则、位
 - 内置规则是通用的：`跳过|关闭广告|skip` 等文字正则，以及 `skip` / `splash_skip` / `tt_splash_skip` / `ad_skip` / `btn_skip` / `iv_close_ad` 等 ID 片段。**刻意不写死某 App 的精确控件 ID**，那些 ID 会随版本变化，写死反而失效。
 - 纯图片 / 自绘跳过按钮：优先用「图片广告坐标 x‰,y‰」，填 0–1000 的千分比（默认百度网盘为 `906,67`，延迟 900ms）。它按屏幕比例换算，换分辨率不用重校，且只在全屏、极简、无跳过文字的广告页生效。
 - 「点击坐标 x,y」是绝对像素，适合固定机型的特殊场景，可在「开发者选项 → 指针位置」里量出按钮中心。它与屏幕分辨率绑定，换机型 / 分屏 / 旋转后要重新校准，且不像千分比规则那样带页面条件，请只对确定会出广告的包名使用。
-- 自定义规则最多 10 秒后被服务加载；长按可删除，内置规则不可删。
-- 「严格模式」会拦截任何 1.2 秒内的跨应用跳转，可能误伤你主动打开微信 / 相机等操作，建议临时使用。
+- 服务在下次扫描时检查缓存，规则缓存有效期为 10 秒；长按可删除，内置规则不可删。
+- 「严格模式」会扩大跨应用拦截范围，可能误伤主动切换，建议临时使用。系统和支付豁免仍适用。
 
 ## 八、隐私与免责
 
 - 不申请 `INTERNET`、`READ_EXTERNAL_STORAGE` 等权限；统计数据库与规则都在应用私有目录，`allowBackup=false`。
-- 无障碍服务读取的窗口内容只用于即时规则匹配，不落盘、不缓存、不外传。
+- 窗口文字用于本机匹配。可选测试模式会在尝试拦截时截屏，最多保留 60 张，可在测试日志页清空。
 - 仅供个人设备自用。启用无障碍服务意味着授予应用读取屏幕与模拟点击的能力，请只从自己构建的可信安装包安装，并自行评估是否违反目标应用的使用条款。误拦截造成的后果由使用者承担。

@@ -72,11 +72,12 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
             pkg = Rule.ANY;
         }
         int type = spType.getSelectedItemPosition();
+        if (!Rule.validScope(type, pkg)) {
+            toast(type == Rule.TYPE_SPECIAL_PKG ? "专属增强仅支持 " + Rule.SPECIAL_PKG
+                    : "坐标规则必须指定一个应用包名，不能留空或使用 *");
+            return;
+        }
         if (type == Rule.TYPE_SPECIAL_PKG) {
-            if (Rule.ANY.equals(pkg)) {
-                toast("应用专属增强必须填具体包名，例如 com.zjwh.android_wh_physicalfitness");
-                return;
-            }
             if (value.isEmpty()) {
                 value = "special";
             }
@@ -85,7 +86,7 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
             return;
         }
         if (type == Rule.TYPE_XY || type == Rule.TYPE_IMG_AD_XY) {
-            int[] xy = ClearScreenService.parseXy(value);
+            int[] xy = Rule.parseXy(value);
             if (xy == null) {
                 toast("坐标格式应为 x,y，例如 980,180");
                 return;
@@ -181,7 +182,8 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
             Rule r = shown.get(position);
             ((TextView) v.findViewById(R.id.tv_rule_title))
                     .setText((r.builtin ? "内置 · " : "自定义 · ") + r.typeName() + " · " + r.pkg);
-            String extra = r.delayMs > 0 ? "    延迟 " + r.delayMs + "ms" : "";
+            String extra = !Rule.validScope(r.type, r.pkg) ? "    已停用（包名不符合限制）"
+                    : r.delayMs > 0 ? "    延迟 " + r.delayMs + "ms" : "";
             ((TextView) v.findViewById(R.id.tv_rule_desc)).setText(r.value + extra);
             return v;
         }

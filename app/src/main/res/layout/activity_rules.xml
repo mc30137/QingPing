@@ -23,7 +23,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:lineSpacingMultiplier="1.2"
-        android:text="内置规则已覆盖主流跳过按钮；特殊图片广告或互动广告可在下方按包名添加专属规则。"
+        android:text="坐标规则须填具体包名，每次开屏最多点击一次，无法确认时不计数。专属增强仅支持运动世界校园。"
         android:textColor="@color/sub"
         android:textSize="12sp" />
 
@@ -42,7 +42,7 @@
             android:layout_height="44dp"
             android:background="@drawable/bg_input"
             android:ellipsize="end"
-            android:hint="应用包名，如 com.example.app（* 表示所有应用）"
+            android:hint="应用包名（仅文字和 ID 可用 *）"
             android:inputType="text"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"

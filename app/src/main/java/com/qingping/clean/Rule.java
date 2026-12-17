@@ -1,8 +1,5 @@
 package com.qingping.clean;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -37,7 +34,10 @@ public class Rule {
     }
 
     public boolean matchesPkg(String target) {
-        return ANY.equals(pkg) || (target != null && pkg.equalsIgnoreCase(target));
+        if (type == TYPE_SPECIAL_PKG || isCoordinate(type)) {
+            return validScope(type, pkg) && pkg.equals(target);
+        }
+        return ANY.equals(pkg) || (target != null && target.equalsIgnoreCase(pkg));
     }
 
     /** 文字规则用正则；用户写了非法正则时退化为字面量，避免服务崩溃。 */
@@ -70,24 +70,33 @@ public class Rule {
         }
     }
 
-    public JSONObject toJson() throws JSONException {
-        JSONObject o = new JSONObject();
-        o.put("id", id);
-        o.put("pkg", pkg);
-        o.put("type", type);
-        o.put("value", value);
-        o.put("delay", delayMs);
-        return o;
+    static final String SPECIAL_PKG = BlockEngine.SPECIAL_PKG;
+
+    static boolean isCoordinate(int type) {
+        return type == TYPE_XY || type == TYPE_IMG_AD_XY;
     }
 
-    public static Rule fromJson(JSONObject o) {
-        Rule r = new Rule();
-        r.id = o.optLong("id", System.nanoTime());
-        r.pkg = o.optString("pkg", ANY);
-        r.type = o.optInt("type", TYPE_TEXT);
-        r.value = o.optString("value", "");
-        r.delayMs = o.optLong("delay", 0);
-        r.builtin = false;
-        return r;
+    static boolean validScope(int type, String pkg) {
+        if (type == TYPE_SPECIAL_PKG) {
+            return SPECIAL_PKG.equals(pkg);
+        }
+        return !isCoordinate(type) || (pkg != null && !pkg.trim().isEmpty() && !pkg.contains("*"));
+    }
+
+    static int[] parseXy(String value) {
+        if (value == null) {
+            return null;
+        }
+        String[] parts = value.split(",", -1);
+        if (parts.length != 2) {
+            return null;
+        }
+        try {
+            int x = Integer.parseInt(parts[0].trim());
+            int y = Integer.parseInt(parts[1].trim());
+            return x >= 0 && y >= 0 ? new int[]{x, y} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

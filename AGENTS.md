@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-包名 `com.qingping.clean`，当前版本 v1.13（versionCode 14）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
+包名 `com.qingping.clean`，当前版本 v1.14（versionCode 15）。用无障碍服务自动点击开屏广告的「跳过」按钮、拦截误触跳转，并按包名用 SQLite 统计。零第三方依赖，**不声明 INTERNET 权限**。minSdk 26 / targetSdk 34 / AGP 8.1.4 / Gradle 8.2 / JDK 17。
 
 ## 环境与命令（Windows）
 
@@ -15,9 +15,11 @@
 必跑命令（改完代码后）：
 
 ```
-python tools/verify_project.py                       # 工程一致性 + Java 语法自检，当前 106/106
+python tools/verify_project.py                       # 工程一致性 + Java 语法自检，当前 120/120
 .\gradlew assembleDebug --no-daemon --console=plain   # 编译 debug APK
 ```
+
+可用 `py tools/test_behavior.py` 在本机运行纯 Java 行为回归与模拟控件树测试。
 
 安装到手机（需 USB 调试 + RSA 授权）：
 
@@ -34,6 +36,8 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 | 文件 | 职责 |
 | --- | --- |
 | `ClearScreenService.java` | 核心：事件入口、开屏轮询、快速查询 + 受限兜底遍历、手势点击、跳转返回、屏幕解锁补扫 |
+| `SplashSession.java` / `SplashScanner.java` | 每次开屏的状态和确认、快速查询与受限兜底遍历 |
+| `RuleMatcher.java` / `JumpController.java` | 控件强弱特征、BACK 派发与返回确认 |
 | `BlockEngine.java` | 纯 Java 判定逻辑：跳转窗口、系统窗口白名单、授权窗口识别（可单独编译做单元验证） |
 | `RuleStore.java` / `Rule.java` | 内置规则 + 自定义规则 + 两类包名白名单（图片广告坐标、应用专属增强） |
 | `StatsDb.java` | SQLite：`stats` 按包汇总 + `events` 明细（含 `how` / `shot` 列，DB v2） |
@@ -41,7 +45,7 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 | `KeepAliveService.java` / `BootReceiver.java` | 前台守护、电池白名单、厂商自启动、开机广播、每分钟巡检 |
 | `MainActivity.java` / `StatsActivity.java` / `RulesActivity.java` | 主界面、统计、规则管理 |
 
-详细迭代历史见 `README.md` 的 v1.1–v1.12 章节。**v1.7 章节标注为「错误诊断、改动已全部回退」，不要照着它改。**
+详细迭代历史见 `README.md` 的版本记录。**v1.7 章节标注为「错误诊断、改动已全部回退」，不要照着它改。**
 
 ## 不可违反的约束（都是真机踩出来的）
 
@@ -90,7 +94,7 @@ adb shell run-as com.qingping.clean cat shared_prefs/qingping_prefs.xml
 
 1. **唯一事实来源 (SSOT)**：所有架构约束、命令与真机踩坑边界以本文件 (`AGENTS.md`) 为准。适配其他工具的配置文件（如 `CLAUDE.md`、`.cursorrules`、`.github/copilot-instructions.md`、`.workbuddy/`）均对齐本文件，严禁产生规则分歧。
 2. **提交前双重验证**：任何代码改动提交前，必须运行：
-   - `py tools/verify_project.py`（必须 106/106 全部通过）
+   - `py tools/verify_project.py`（所有检查必须通过）
    - `.\gradlew assembleDebug --no-daemon --console=plain`（必须编译成功）
 3. **Git 提交规范**：提交信息清晰表达变更动机与模块，不提交任何生成产物（APK、build/、.gradle/、local.properties 等）。
 4. **历史记忆传承**：重大迭代结论同步至 `README.md`，真机测试历史与诊断数据同步至 `.workbuddy/memory/`，确保跨工具、跨 Agent 会话不丢失工程背景。

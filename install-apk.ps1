@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 $adb = Join-Path $sdk 'platform-tools\adb.exe'
-$apk = Join-Path $PSScriptRoot 'qingping-v1.12-debug.apk'
+$apk = Join-Path $PSScriptRoot 'app\build\outputs\apk\debug\app-debug.apk'
 
 if (-not (Test-Path $adb)) { throw "adb.exe not found at $adb" }
 if (-not (Test-Path $apk)) { throw "APK not found at $apk" }
@@ -24,11 +24,15 @@ Write-Host "Device(s): $($devices -join ', ')"
 $installOut = (& $adb install -r $apk 2>&1 | Out-String)
 Write-Host $installOut.Trim()
 
+if ($LASTEXITCODE -ne 0 -and $installOut -notmatch 'INSTALL_FAILED_USER_RESTRICTED') {
+    throw "adb install failed."
+}
 if ($LASTEXITCODE -ne 0) {
     # MIUI / HyperOS blocks the USB install channel with INSTALL_FAILED_USER_RESTRICTED.
     # pm install from /data/local/tmp does not go through that confirmation flow.
     Write-Host 'Direct adb install was blocked. Trying shell pm install fallback...'
     & $adb push $apk /data/local/tmp/qingping.apk | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "APK push failed." }
     $fallback = (& $adb shell pm install -r /data/local/tmp/qingping.apk 2>&1 | Out-String)
     & $adb shell rm -f /data/local/tmp/qingping.apk | Out-Null
     Write-Host $fallback.Trim()
