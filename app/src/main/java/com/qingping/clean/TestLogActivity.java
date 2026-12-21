@@ -2,6 +2,7 @@ package com.qingping.clean;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -24,6 +25,8 @@ public class TestLogActivity extends Activity {
     private final SimpleDateFormat fmt =
             new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault());
 
+    private final PageQuery<LogPage> query = StatsRecorder.query();
+    private boolean stopped;
     private TextView tvInfo;
     private TextView tvEmpty;
     private ListView lv;
@@ -40,7 +43,10 @@ public class TestLogActivity extends Activity {
         tvEmpty = findViewById(R.id.tv_test_empty);
         lv = findViewById(R.id.lv_test_log);
         images = new ShotLoader();
-        lv.setRecyclerListener(images::cancel);
+        lv.setRecyclerListener(row -> {
+            images.cancel(row);
+            images.cancel(row.findViewById(R.id.tv_log_title));
+        });
         adapter = new LogAdapter();
         lv.setAdapter(adapter);
 
@@ -52,6 +58,7 @@ public class TestLogActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        stopped = false;
         if (preview == null || !preview.isShowing()) {
             refresh();
         }
@@ -59,10 +66,9 @@ public class TestLogActivity extends Activity {
 
     @Override
     protected void onStop() {
-        if (preview != null) {
-            preview.dismiss();
-        }
-        images.reset();
+        stopped = true;
+        query.cancel();
+        resetImages();
         super.onStop();
     }
 
@@ -72,20 +78,44 @@ public class TestLogActivity extends Activity {
         super.onDestroy();
     }
 
-    private void refresh() {
-        // 清空完成前用户仍可点开旧列表，不能让预览继续显示已删除的截图。
+    private static final class LogPage {
+        final List<StatsDb.ShotLog> logs;
+        final File dir;
+
+        LogPage(Context app) {
+            logs = StatsDb.get(app).shotLogs();
+            dir = ShotCapture.dirOf(app);
+        }
+    }
+
+    private void resetImages() {
         if (preview != null) {
             preview.dismiss();
         }
         images.reset();
-        List<StatsDb.ShotLog> logs = StatsDb.get(this).shotLogs();
-        adapter.setRows(logs);
+    }
+
+    private void refresh() {
+        Context app = getApplicationContext();
+        query.load(() -> new LogPage(app), this::showLogs);
+    }
+
+    private void showLogs(LogPage page) {
+        if (isFinishing() || isDestroyed()) return;
+        resetImages();
+        if (page == null) {
+            adapter.setRows(new ArrayList<>());
+            tvInfo.setText(R.string.log_load_failed);
+            lv.setVisibility(View.GONE);
+            tvEmpty.setVisibility(View.GONE);
+            return;
+        }
+        adapter.setRows(page.logs);
         boolean on = Prefs.bool(this, Prefs.K_TEST_MODE, false);
-        File dir = ShotCapture.dirOf(this);
         tvInfo.setText(getString(R.string.log_info,
-                getString(on ? R.string.log_enabled : R.string.log_disabled), logs.size(),
-                dir == null ? getString(R.string.storage_unavailable) : dir.getAbsolutePath()));
-        boolean empty = logs.isEmpty();
+                getString(on ? R.string.log_enabled : R.string.log_disabled), page.logs.size(),
+                page.dir == null ? getString(R.string.storage_unavailable) : page.dir.getAbsolutePath()));
+        boolean empty = page.logs.isEmpty();
         tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         lv.setVisibility(empty ? View.GONE : View.VISIBLE);
     }
@@ -94,14 +124,20 @@ public class TestLogActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.log_clear)
                 .setMessage(R.string.log_clear_message)
-                .setPositiveButton("清空", (d, w) -> StatsRecorder.clearShots(this, n -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    refresh();
-                    Toast.makeText(this, getString(R.string.shots_deleted, n), Toast.LENGTH_SHORT).show();
-                }))
-                .setNegativeButton("取消", null)
+                .setPositiveButton(R.string.action_clear, (d, w) -> {
+                    query.cancel();
+                    resetImages();
+                    adapter.setRows(new ArrayList<>());
+                    lv.setVisibility(View.GONE);
+                    StatsRecorder.clearShots(this, n -> {
+                        if (stopped || isFinishing() || isDestroyed()) return;
+                        refresh();
+                        String result = n < 0 ? getString(R.string.shots_clear_failed)
+                                : getString(R.string.shots_deleted, n);
+                        Toast.makeText(this, result, Toast.LENGTH_SHORT).show();
+                    });
+                })
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
@@ -113,11 +149,12 @@ public class TestLogActivity extends Activity {
         iv.setAdjustViewBounds(true);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setPadding(12, 12, 12, 12);
+        String label = AppLabel.cachedName(log.pkg);
         preview = new AlertDialog.Builder(this)
                 .setTitle(fmt.format(new Date(log.atMs)) + " · "
-                        + AppLabel.name(this, log.pkg))
+                        + (label == null ? AppLabel.shortPkg(log.pkg) : label))
                 .setView(iv)
-                .setPositiveButton("关闭", null)
+                .setPositiveButton(R.string.action_close, null)
                 .setOnDismissListener(d -> {
                     images.cancel(iv);
                     iv.setImageDrawable(null);
@@ -166,13 +203,23 @@ public class TestLogActivity extends Activity {
             if (v == null) {
                 v = LayoutInflater.from(TestLogActivity.this)
                         .inflate(R.layout.item_test_log, parent, false);
+                v.findViewById(R.id.iv_thumb).setClipToOutline(true);
             }
             StatsDb.ShotLog log = rows.get(position);
             ImageView thumb = v.findViewById(R.id.iv_thumb);
             thumb.setImageDrawable(null);
-            ((TextView) v.findViewById(R.id.tv_log_title)).setText(getString(
-                    log.type == StatsDb.TYPE_JUMP ? R.string.log_jump : R.string.log_skip,
-                    AppLabel.name(TestLogActivity.this, log.pkg)));
+            TextView title = v.findViewById(R.id.tv_log_title);
+            int type = log.type == StatsDb.TYPE_JUMP ? R.string.log_jump : R.string.log_skip;
+            String label = AppLabel.cachedName(log.pkg);
+            if (label == null) {
+                title.setText(getString(type, AppLabel.shortPkg(log.pkg)));
+                Context app = getApplicationContext();
+                images.submit(title, false, () -> AppLabel.name(app, log.pkg),
+                        name -> title.setText(getString(type, name)));
+            } else {
+                images.cancel(title);
+                title.setText(getString(type, label));
+            }
             TextView detail = v.findViewById(R.id.tv_log_detail);
             String description = getString(R.string.log_detail, fmt.format(new Date(log.atMs)),
                     log.how == null ? "—" : log.how);

@@ -16,6 +16,7 @@ public final class AccessibilityNodeInfo {
     public String className = "android.view.View";
     public int x, y, w = 1000, h = 2000;
     public int reads;
+    public Runnable onQuery;
     public AccessibilityNodeInfo parent;
     public AccessibilityNodeInfo getParent() { return parent; }
 
@@ -40,6 +41,7 @@ public final class AccessibilityNodeInfo {
     }
 
     public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByViewId(String name) {
+        if (onQuery != null) onQuery.run();
         List<AccessibilityNodeInfo> found = new ArrayList<>();
         if (name.equals(id)) {
             found.add(this);
@@ -51,6 +53,7 @@ public final class AccessibilityNodeInfo {
     }
 
     public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(String key) {
+        if (onQuery != null) onQuery.run();
         List<AccessibilityNodeInfo> found = new ArrayList<>();
         if ((text + " " + desc).toLowerCase(Locale.ROOT).contains(key.toLowerCase(Locale.ROOT))) {
             found.add(this);

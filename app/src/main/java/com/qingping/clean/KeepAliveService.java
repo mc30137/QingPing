@@ -34,6 +34,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
     private boolean sensorRegistered;
     private boolean screenReceiverRegistered;
     private long lastShakeAt;
+    private long lastCampusMotionAt;
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -74,7 +75,6 @@ public class KeepAliveService extends Service implements SensorEventListener {
     @Override
     public void onCreate() {
         super.onCreate();
-        Notify.ensureChannels(this);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         registerScreenReceiver();
     }
@@ -103,7 +103,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
             // Android 8+ 要求 startForegroundService 后 5 秒内调用 startForeground
-            startForeground(Notify.ID_GUARD, Notify.guard(this));
+            startForeground(Notify.ID_GUARD, Notify.guard(this, null));
         } catch (Throwable t) {
             // Android 12+ 后台启动前台服务被拒时优雅退出，避免崩溃
             Log.e(TAG, "startForeground failed", t);
@@ -203,7 +203,8 @@ public class KeepAliveService extends Service implements SensorEventListener {
         float y = event.values[1];
         float z = event.values[2];
         double magnitude = Math.sqrt(x * x + y * y + z * z);
-        boolean motion = event.sensor.getType() == Sensor.TYPE_GYROSCOPE
+        boolean gyro = event.sensor.getType() == Sensor.TYPE_GYROSCOPE;
+        boolean motion = gyro
                 ? magnitude > ROTATE_THRESHOLD
                 : magnitude > SHAKE_THRESHOLD;
         long now = SystemClock.elapsedRealtime();
@@ -211,6 +212,11 @@ public class KeepAliveService extends Service implements SensorEventListener {
             lastShakeAt = now;
             // 无法屏蔽其他应用的传感器读取，只能在检测到摇动/转动后开一个严格拦截窗口
             ClearScreenService.onShakeDetected(now);
+        }
+        // 不改变通用灵敏度或采样率，校园的小幅扭动信号有独立的节流与时限。
+        if (now - lastCampusMotionAt > 700 && CampusGuard.lightMotion(gyro, magnitude)) {
+            lastCampusMotionAt = now;
+            ClearScreenService.onCampusMotion(now);
         }
     }
 

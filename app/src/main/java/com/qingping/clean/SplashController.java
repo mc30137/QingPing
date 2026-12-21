@@ -21,9 +21,9 @@ final class SplashController {
         boolean canScan();
         AccessibilityNodeInfo getRootInActiveWindow();
         boolean stillActive(String pkg, int windowId);
-        String testShot(String pkg);
+        ShotFiles.Request testShot(String pkg);
         boolean dispatchTap(String pkg, int x, int y, Consumer<Boolean> result);
-        void onSkipped(String pkg, String shot);
+        void onSkipped(String pkg, ShotFiles.Request shot);
     }
 
     private final Host host;
@@ -67,6 +67,7 @@ final class SplashController {
         if (active != null) {
             handler.removeCallbacks(active);
             handler.removeCallbacks(active.confirmProbe);
+            handler.removeCallbacks(active.settleProbe);
             active = null;
         }
     }
@@ -88,6 +89,10 @@ final class SplashController {
         private final int screenW, screenH;
         private SplashScanner scanner;
         private SplashScanner.Target pending;
+        private int tappedWindow;
+        private SplashScanner.Target settling;
+        private int settlingWindow;
+        private final Runnable settleProbe = this::afterSettle;
         private final Runnable confirmProbe = this::confirm;
 
         Run(SplashSession session, int width, int height) {
@@ -128,18 +133,18 @@ final class SplashController {
 
         private void scheduleCheck(long delay) {
             handler.removeCallbacks(confirmProbe);
-            handler.postDelayed(confirmProbe, delay);
+            handler.postDelayed(confirmProbe, Math.min(delay, current.remainingConfirmation(clock.getAsLong())));
         }
 
         private void scan(long now) {
             if (current.confirmationExpired(now)) {
                 cancelTap(pending);
             }
-            if (current.expired(now)) {
+            if (current.expired(now) && !current.pending()) {
                 stop();
                 return;
             }
-            if (current.busy() || (current.confirmedAt != 0
+            if (settling != null || current.busy() || (current.confirmedAt != 0
                     && now - current.confirmedAt < current.policy.cooldown()) || !current.beginScan(now)) {
                 return;
             }
@@ -175,6 +180,11 @@ final class SplashController {
                     hit = scanner.find(root, now, startNs);
                 } else {
                     SplashScanner.Presence status = scanner.recheck(root, now, pending);
+                    if (status == SplashScanner.Presence.PRESENT && root.getWindowId() != tappedWindow) {
+                        // 新窗口可用于确认旧按钮消失，但同名控件不能继承原窗口的重试。
+                        cancelTap(pending);
+                        return;
+                    }
                     if (status == SplashScanner.Presence.MOVED || status == SplashScanner.Presence.UNKNOWN) {
                         Log.d(TAG, "button changed " + pkg + " status=" + status);
                         cancelTap(pending);
@@ -187,11 +197,12 @@ final class SplashController {
                 if (active != this) {
                     return;
                 }
-                if (current.confirmationExpired(clock.getAsLong())) {
+                long observedAt = clock.getAsLong();
+                if (current.confirmationExpired(observedAt)) {
                     cancelTap(pending);
                     return;
                 }
-                applyResult(root, now, hit);
+                applyResult(root, observedAt, hit);
             } catch (RuntimeException e) {
                 current.observe(now, false, false);
                 Log.w(TAG, "scan unavailable", e);
@@ -220,14 +231,23 @@ final class SplashController {
                 tap(root, hit);
                 return;
             }
-            switch (current.observe(now, true, hit != null)) {
+            switch (current.observe(now, true, hit != null, root.getWindowId())) {
                 case TAP:
+                    if (pending == null && current.policy == CampusAdPolicy.INSTANCE
+                            && CampusAdPolicy.needsSettle(hit.id)) {
+                        if (root.getWindowId() < 0) return;
+                        settlingWindow = root.getWindowId();
+                        settling = hit;
+                        Log.d(TAG, "campus settle " + hit.id + " window=" + settlingWindow);
+                        handler.postDelayed(settleProbe, CampusAdPolicy.SETTLE_MS);
+                        return;
+                    }
                     tap(root, hit);
                     break;
                 case CONFIRM:
                     handler.removeCallbacks(confirmProbe);
                     pending = null;
-                    String shot = current.shot;
+                    ShotFiles.Request shot = current.shot;
                     current.shot = null;
                     Log.d(TAG, "SKIPPED " + current.pkg + " confirmed");
                     host.onSkipped(current.pkg, shot);
@@ -242,8 +262,30 @@ final class SplashController {
             }
         }
 
+        // 校园开屏和首页浮层刚出现时可能仍在接管触摸。只保留候选描述，原窗口内重新查证。
+        private void afterSettle() {
+            if (active != this || settling == null) return;
+            SplashScanner.Target candidate = settling;
+            settling = null;
+            AccessibilityNodeInfo root = null;
+            try {
+                if (!host.canScan() || !host.isSpecial(current.pkg)) return;
+                root = host.getRootInActiveWindow();
+                if (root != null && root.getWindowId() == settlingWindow && usable(root, current.pkg)) {
+                    tap(root, candidate);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "campus recheck failed", e);
+            } finally {
+                if (root != null) root.recycle();
+            }
+        }
+
         /** 兜底遍历可能跨越窗口切换，最后一刻重新验证包名、窗口、焦点与坐标。 */
         private void tap(AccessibilityNodeInfo scanned, SplashScanner.Target hit) {
+            if (!current.canDispatch(clock.getAsLong(), hit.coordinate)) {
+                return;
+            }
             int windowId = scanned.getWindowId();
             int children = scanned.getChildCount();
             Rect original = new Rect();
@@ -261,34 +303,43 @@ final class SplashController {
                 fresh.getBoundsInScreen(bounds);
                 boolean verifiable = !hit.coordinate;
                 if (verifiable) {
+                    SplashScanner.Target originalHit = hit;
                     hit = scanner.verify(fresh, hit);
                     if (hit == null) {
+                        return;
+                    }
+                    if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.AD_CLOSE.equals(hit.id)
+                            && (Math.abs(originalHit.x - hit.x) > 8 || Math.abs(originalHit.y - hit.y) > 8)) {
                         return;
                     }
                 } else if (children != fresh.getChildCount() || !original.equals(bounds)
                         || !scanner.safeCoordinate(fresh, hit)) {
                     return;
                 }
-                if (!bounds.contains(hit.x, hit.y) || hit.x < 0 || hit.x >= screenW
+                if (active != this || !current.canDispatch(clock.getAsLong(), hit.coordinate)
+                        || !bounds.contains(hit.x, hit.y) || hit.x < 0 || hit.x >= screenW
                         || hit.y < 0 || hit.y >= screenH) {
                     return;
                 }
-                String shot = current.shot;
+                ShotFiles.Request shot = current.shot;
                 if (shot == null && verifiable) {
                     shot = host.testShot(current.pkg);
                 }
-                if (!host.stillActive(current.pkg, windowId) || active != this) {
+                if (!host.stillActive(current.pkg, windowId) || !host.canScan() || active != this) {
                     return;
                 }
-                current.shot = shot;
-                dispatch(hit);
+                long now = clock.getAsLong();
+                if (current.canDispatch(now, hit.coordinate)) {
+                    current.shot = shot;
+                    tappedWindow = windowId;
+                    dispatch(hit, now);
+                }
             } finally {
                 fresh.recycle();
             }
         }
 
-        private void dispatch(SplashScanner.Target target) {
-            long now = clock.getAsLong();
+        private void dispatch(SplashScanner.Target target, long now) {
             current.dispatched(now, target.coordinate);
             pending = target.coordinate ? null : target;
             if (pending != null) {
@@ -311,7 +362,7 @@ final class SplashController {
 
         private void complete(SplashScanner.Target target, boolean success) {
             // 同包重开或同一轮已换目标时，旧回调也不能触发复查。
-            if (active != this || pending != target) {
+            if (active != this || pending != target || !current.busy()) {
                 return;
             }
             if (!success || current.confirmationExpired(clock.getAsLong())) {

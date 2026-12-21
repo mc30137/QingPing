@@ -26,7 +26,11 @@ final class SplashScanner {
         boolean sameButton(Target other) {
             boolean same = id != null ? id.equals(other.id)
                     : keyword != null && keyword.equals(other.keyword);
-            return same && Math.abs(x - other.x) < 48 && Math.abs(y - other.y) < 48;
+            return same && near(other);
+        }
+
+        boolean near(Target other) {
+            return Math.abs(x - other.x) < 48 && Math.abs(y - other.y) < 48;
         }
     }
 
@@ -34,7 +38,7 @@ final class SplashScanner {
     // 只能在 IPC 之间检查时间，无法中断已在执行的系统调用。
     static final long SCAN_NS = 120_000_000L;
     private long scanStart;
-    private int nextKey;
+    private int nextQuery;
     private int queries;
 
     int queries() {
@@ -76,29 +80,37 @@ final class SplashScanner {
     private boolean incomplete;
     private boolean skipText;
     private boolean focused;
-    private Target verifying;
     private long elapsed;
-    private boolean uncertain, moved;
+    private long waitForKeywordUntil;
     private final List<Deferred> deferred = new ArrayList<>();
 
     private static final class Deferred {
         final String id, keyword;
-        final long delay;
+        long delay;
 
         Deferred(String id, String keyword, long delay) {
             this.id = id;
-            this.keyword = keyword;
+            this.keyword = id == null ? keyword : null;
             this.delay = delay;
         }
     }
 
     // 只保存查询条件。到期重新读取控件和坐标，不能重放之前的点击。
     private void defer(String id, String keyword, long delay) {
-        if (id == null && (keyword == null || keyword.isEmpty())) {
-            return;
+        if (id == null) {
+            if (keyword == null || keyword.isEmpty()) {
+                return;
+            }
+            if (session.policy.keywords.contains(keyword)) {
+                // 常用关键词本来就会重新查询。等待期间即使文字短暂消失，也不能改点坐标。
+                waitForKeywordUntil = Math.max(waitForKeywordUntil, delay);
+                return;
+            }
         }
         for (Deferred d : deferred) {
             if (id != null ? id.equals(d.id) : keyword.equals(d.keyword)) {
+                // 同一查询可能对应多个节点。先到期的规则不能被控件树的顺序推迟。
+                d.delay = Math.min(d.delay, delay);
                 return;
             }
         }
@@ -198,18 +210,42 @@ final class SplashScanner {
 
     enum Presence { PRESENT, MOVED, UNKNOWN, ABSENT }
 
+    // 一次复查可能先按 ID、再按文字查询。两次查询的证据只在本轮有效。
+    private static final class Verification {
+        final Target expected;
+        Presence missing = Presence.ABSENT;
+
+        Verification(Target expected) {
+            this.expected = expected;
+        }
+
+        boolean matches(Target hit) {
+            // 原本没有 ID 的控件突然获得 ID，也不能直接继承旧手势。
+            return (expected.id != null || hit.id == null) && expected.sameButton(hit);
+        }
+
+        void note(AccessibilityNodeInfo node, Target hit) {
+            if (!node.isVisibleToUser()) {
+                return;
+            }
+            if (hit != null && !expected.near(hit)) {
+                missing = Presence.MOVED;
+            } else if (missing == Presence.ABSENT && (hit != null || expected.id == null
+                    || expected.id.equals(node.getViewIdResourceName())
+                    || RuleMatcher.strong(node.getText()) || RuleMatcher.strong(node.getContentDescription()))) {
+                // 原 ID 仍在但控件不可点，或原文字仍在但 ID 已换，均不能当作消失。
+                missing = Presence.UNKNOWN;
+            }
+        }
+    }
+
     Presence recheck(AccessibilityNodeInfo root, long now, Target pending) {
         reset(now);
         if (pending.coordinate || (pending.id == null && (pending.keyword == null || pending.keyword.isEmpty()))) {
             return Presence.UNKNOWN;
         }
-        if (verify(root, pending) != null) {
-            return Presence.PRESENT;
-        }
-        if (moved) {
-            return Presence.MOVED;
-        }
-        return uncertain ? Presence.UNKNOWN : Presence.ABSENT;
+        Verification check = new Verification(pending);
+        return lookup(root, check) != null ? Presence.PRESENT : check.missing;
     }
 
     Target find(AccessibilityNodeInfo root, long now) {
@@ -221,23 +257,30 @@ final class SplashScanner {
         scanStart = startNs;
         Target hit;
         List<String> keys = session.policy.keywords;
-        for (int i = 0; i < keys.size(); i++) {
-            if (exhausted()) {
-                return null;
+        // 延迟条件和关键词一起轮转。慢查询耗尽预算后，下一轮从被中断的位置继续。
+        for (int i = 0; i <= keys.size(); i++) {
+            if (nextQuery == keys.size()) {
+                hit = dueTarget(root);
+                if (incomplete) {
+                    return null;
+                }
+                nextQuery = 0;
+            } else {
+                if (exhausted()) {
+                    return null;
+                }
+                String key = keys.get(nextQuery++);
+                queries++;
+                hit = first(root.findAccessibilityNodeInfosByText(key), key);
             }
-            String key = keys.get(nextKey);
-            nextKey = (nextKey + 1) % keys.size();
-            queries++;
-            hit = first(root.findAccessibilityNodeInfosByText(key), key);
             if (hit != null) {
-                nextKey = 0;
+                nextQuery = 0;
                 return hit;
             }
         }
-        nextKey = 0;
-        hit = dueTarget(root);
-        if (hit != null || exhausted()) {
-            return hit;
+        nextQuery = 0;
+        if (exhausted()) {
+            return null;
         }
         // 迟到的悬浮广告继续按 ID 定向查询，不重复遍历整棵树。
         if (session.takeCloseQuery(now)) {
@@ -272,8 +315,7 @@ final class SplashScanner {
                 return hit;
             }
         }
-        if (points.isEmpty() || !deferred.isEmpty() || !session.allowsCoordinate() || skipText || incomplete
-                || now - session.enter > WindowTracker.SPLASH_MS) {
+        if (!allowsCoordinate()) {
             return null;
         }
         Rect bounds = new Rect();
@@ -291,44 +333,52 @@ final class SplashScanner {
 
     // 复查失败时放弃本轮。用最新中心点，避免倒计时或布局变化后点到旧位置。
     Target verify(AccessibilityNodeInfo root, Target target) {
-        moved = uncertain = false;
-        verifying = target;
-        try {
-            return lookup(root, target);
-        } finally {
-            verifying = null;
-        }
+        return lookup(root, new Verification(target));
     }
 
-    private Target lookup(AccessibilityNodeInfo root, Target target) {
+    private Target lookup(AccessibilityNodeInfo root, Verification check) {
+        Target target = check.expected;
         if (target.id != null) {
             queries++;
-            Target byId = first(root.findAccessibilityNodeInfosByViewId(target.id), null);
-            if (byId != null && target.sameButton(byId)) {
+            Target byId = first(root.findAccessibilityNodeInfosByViewId(target.id), null, check);
+            if (byId != null) {
                 return new Target(byId.x, byId.y, byId.id, target.keyword, false);
             }
         }
         if (target.keyword != null && !target.keyword.isEmpty()) {
             queries++;
-            Target byText = first(root.findAccessibilityNodeInfosByText(target.keyword), target.keyword);
-            return byText != null && target.sameButton(byText) ? byText : null;
+            return first(root.findAccessibilityNodeInfosByText(target.keyword), target.keyword, check);
         }
         return null;
     }
 
+    private boolean allowsCoordinate() {
+        return !points.isEmpty() && deferred.isEmpty() && elapsed >= waitForKeywordUntil
+                && session.allowsCoordinate() && !skipText && !focused && !incomplete
+                && elapsed <= WindowTracker.SPLASH_MS;
+    }
+
     boolean safeCoordinate(AccessibilityNodeInfo root, Target target) {
-        if (!target.coordinate || !session.allowsCoordinate()) {
+        if (!target.coordinate || !allowsCoordinate()) {
             return false;
         }
         for (String key : session.policy.keywords) {
+            if (exhausted()) {
+                return false;
+            }
+            queries++;
             if (first(root.findAccessibilityNodeInfosByText(key), key) != null || skipText) {
                 return false;
             }
         }
-        return true;
+        return !exhausted();
     }
 
     private Target first(List<AccessibilityNodeInfo> found, String keyword) {
+        return first(found, keyword, null);
+    }
+
+    private Target first(List<AccessibilityNodeInfo> found, String keyword, Verification check) {
         if (found == null) {
             throw new IllegalStateException("missing query result");
         }
@@ -338,16 +388,11 @@ final class SplashScanner {
                     skipText = true;
                 }
                 Target hit = match(node, keyword);
-                if (hit != null && (verifying == null || verifying.sameButton(hit))) {
+                if (hit != null && (check == null || check.matches(hit))) {
                     return hit;
                 }
-                // 直查能看到原 ID，或无 ID 按钮的原文字，但已不能安全按原位置操作。
-                if (verifying != null && node.isVisibleToUser()
-                        && (verifying.id == null || verifying.id.equals(node.getViewIdResourceName()))) {
-                    uncertain = true;
-                    if (hit != null) {
-                        moved = true;
-                    }
+                if (check != null) {
+                    check.note(node, hit);
                 }
             }
             return null;
@@ -396,7 +441,8 @@ final class SplashScanner {
             skipText = true;
             return null;
         }
-        Target match = new Target(r.centerX(), r.centerY(), id, keyword, false);
+        int x = session.policy.tapX(r, id, text, desc);
+        Target match = new Target(x, r.centerY(), id, keyword, false);
         return session.suppressed(match) ? null : match;
     }
 

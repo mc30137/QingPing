@@ -2,7 +2,9 @@ package com.qingping.clean;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.os.Bundle;
+import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,10 +14,6 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -24,8 +22,10 @@ import java.util.Locale;
 
 public class StatsActivity extends Activity {
     private final SimpleDateFormat shortFmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
-    private final SimpleDateFormat csvFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
-
+    private final PageQuery<StatsDb.Snapshot> query = StatsRecorder.query();
+    private final LruCache<String, AppLabel.Badge> badges = new LruCache<>(32);
+    private RowLoader icons;
+    private boolean isStopped;
     private TextView tvSummary;
     private TextView tvEmpty;
     private ListView lv;
@@ -36,10 +36,15 @@ public class StatsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_stats);
+        if (savedInstanceState != null) {
+            byCount = savedInstanceState.getBoolean("byCount", true);
+        }
 
         tvSummary = findViewById(R.id.tv_summary);
         tvEmpty = findViewById(R.id.tv_empty);
         lv = findViewById(R.id.lv_stats);
+        icons = new RowLoader("QingPing-Icons");
+        lv.setRecyclerListener(icons::cancel);
         adapter = new StatAdapter();
         lv.setAdapter(adapter);
 
@@ -47,74 +52,77 @@ public class StatsActivity extends Activity {
             byCount = !byCount;
             refresh();
         });
-        findViewById(R.id.btn_export).setOnClickListener(v -> exportCsv());
+        findViewById(R.id.btn_export).setOnClickListener(v -> StatsRecorder.exportCsv(this));
         findViewById(R.id.btn_clear).setOnClickListener(v -> confirmClear());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean("byCount", byCount);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        isStopped = false;
         refresh();
     }
 
+    @Override
+    protected void onStop() {
+        isStopped = true;
+        query.cancel();
+        icons.reset();
+        badges.evictAll();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        icons.close();
+        super.onDestroy();
+    }
+
     private void refresh() {
-        List<StatsDb.Row> rows = StatsDb.get(this).queryAll(byCount);
-        adapter.setRows(rows);
-        int[] t = StatsDb.get(this).totals();
-        tvSummary.setText(getString(R.string.stats_summary, t[0], t[1], t[2],
-                StatsDb.get(this).todayTotal(), getString(byCount ? R.string.sort_count : R.string.sort_time)));
-        boolean empty = rows.isEmpty();
-        tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
-        lv.setVisibility(empty ? View.GONE : View.VISIBLE);
+        Context app = getApplicationContext();
+        boolean sortByCount = byCount;
+        query.load(() -> StatsDb.get(app).snapshot(sortByCount), snapshot -> {
+            if (isFinishing() || isDestroyed()) return;
+            icons.reset();
+            if (snapshot == null) {
+                adapter.setRows(new ArrayList<>());
+                tvSummary.setText(R.string.stats_load_failed);
+                tvEmpty.setVisibility(View.GONE);
+                lv.setVisibility(View.GONE);
+                return;
+            }
+            adapter.setRows(snapshot.rows);
+            StatsDb.Summary summary = snapshot.summary;
+            tvSummary.setText(getString(R.string.stats_summary, summary.skips, summary.jumps,
+                    summary.apps, summary.today,
+                    getString(sortByCount ? R.string.sort_count : R.string.sort_time)));
+            boolean empty = snapshot.rows.isEmpty();
+            tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+            lv.setVisibility(empty ? View.GONE : View.VISIBLE);
+        });
     }
 
     private void confirmClear() {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.stats_clear)
                 .setMessage(R.string.stats_clear_message)
-                .setPositiveButton("清空", (d, w) -> StatsRecorder.clear(this, success -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    refresh();
-                    Toast.makeText(this, success ? "统计已清空" : "清空统计失败", Toast.LENGTH_SHORT).show();
-                }))
-                .setNegativeButton("取消", null)
+                .setPositiveButton(R.string.action_clear, (d, w) -> {
+                    query.cancel();
+                    StatsRecorder.clear(this, success -> {
+                        if (isFinishing() || isDestroyed() || isStopped) return;
+                        refresh();
+                        Toast.makeText(this, success ? R.string.stats_cleared : R.string.stats_clear_failed,
+                                Toast.LENGTH_SHORT).show();
+                    });
+                })
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
-    }
-
-    private void exportCsv() {
-        try {
-            File dir = getExternalFilesDir(null);
-            if (dir == null) {
-                Toast.makeText(this, R.string.storage_unavailable, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            File out = new File(dir, "qingping_stats.csv");
-            BufferedWriter w = new BufferedWriter(
-                    new OutputStreamWriter(new FileOutputStream(out, false), "UTF-8"));
-            try {
-                w.write(0xFEFF);   // BOM，方便 Excel 正确识别中文
-                w.write("时间,应用,包名,类型,方式\n");
-                for (StatsDb.Event e : StatsDb.get(this).allEvents()) {
-                    w.write(csv(csvFmt.format(new Date(e.atMs))) + ","
-                            + csv(AppLabel.name(this, e.pkg)) + ","
-                            + csv(e.pkg) + ","
-                            + csv(e.type == StatsDb.TYPE_JUMP ? "拦截跳转" : "跳过开屏") + ","
-                            + csv(e.how == null ? "" : e.how) + "\n");
-                }
-            } finally {
-                w.close();
-            }
-            Toast.makeText(this, "已导出：" + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private static String csv(String s) {
-        String v = s == null ? "" : s.replace("\"", "\"\"");
-        return "\"" + v + "\"";
     }
 
     private class StatAdapter extends BaseAdapter {
@@ -140,6 +148,19 @@ public class StatsActivity extends Activity {
             return position;
         }
 
+        private void showBadge(TextView name, ImageView icon, AppLabel.Badge badge) {
+            name.setText(badge.label);
+            if (badge.icon != null) {
+                try {
+                    icon.setImageDrawable(badge.icon.newDrawable(getResources()));
+                    return;
+                } catch (RuntimeException ignored) {
+                    // 包更新、卸载或资源不可用时保留应用名并使用系统图标。
+                }
+            }
+            icon.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
+
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             View v = convertView;
@@ -148,10 +169,21 @@ public class StatsActivity extends Activity {
                         .inflate(R.layout.item_stat, parent, false);
             }
             StatsDb.Row r = rows.get(position);
-            ((ImageView) v.findViewById(R.id.iv_stat_icon))
-                    .setImageDrawable(AppLabel.icon(StatsActivity.this, r.pkg));
-            ((TextView) v.findViewById(R.id.tv_stat_name))
-                    .setText(AppLabel.name(StatsActivity.this, r.pkg));
+            ImageView icon = v.findViewById(R.id.iv_stat_icon);
+            TextView name = v.findViewById(R.id.tv_stat_name);
+            AppLabel.Badge cached = r.pkg == null ? null : badges.get(r.pkg);
+            if (cached != null) {
+                icons.cancel(v);
+                showBadge(name, icon, cached);
+            } else {
+                name.setText(AppLabel.shortPkg(r.pkg));
+                icon.setImageDrawable(null);
+                Context app = getApplicationContext();
+                icons.submit(v, false, () -> new AppLabel.Badge(app, r.pkg), badge -> {
+                    if (r.pkg != null) badges.put(r.pkg, badge);
+                    showBadge(name, icon, badge);
+                });
+            }
             ((TextView) v.findViewById(R.id.tv_stat_pkg)).setText(r.pkg);
             ((TextView) v.findViewById(R.id.tv_stat_count)).setText(String.valueOf(r.total));
             String when = r.lastMs > 0 ? shortFmt.format(new Date(r.lastMs)) : "—";

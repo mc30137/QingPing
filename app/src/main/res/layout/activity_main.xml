@@ -32,7 +32,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:letterSpacing="0.02"
-                    android:text="清屏"
+                    android:text="@string/app_name"
                     android:textColor="@color/primary"
                     android:textSize="30sp"
                     android:textStyle="bold" />
@@ -41,7 +41,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="开屏广告自动跳过 · 误触跳转自动返回"
+                    android:text="@string/home_subtitle"
                     android:textColor="@color/sub"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -54,7 +54,7 @@
                 android:paddingTop="5dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="5dp"
-                android:text="本地零联网"
+                android:text="@string/home_offline"
                 android:textColor="@color/primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -73,7 +73,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.04"
-                android:text="无障碍守护状态"
+                android:text="@string/home_guard"
                 android:textColor="@color/sub"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -83,7 +83,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="未开启"
+                android:text="@string/service_disabled"
                 android:textColor="@color/warn"
                 android:textSize="24sp"
                 android:textStyle="bold" />
@@ -94,21 +94,17 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingMultiplier="1.25"
-                android:text="请开启无障碍服务"
+                android:text="@string/service_disabled_hint"
                 android:textColor="@color/sub"
                 android:textSize="13sp" />
 
             <Button
+                style="@style/ActionButton.Primary"
                 android:id="@+id/btn_access"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:background="@drawable/bg_btn"
-                android:stateListAnimator="@null"
-                android:text="① 开启无障碍服务（必须）"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:text="@string/home_access" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -117,30 +113,22 @@
                 android:orientation="horizontal">
 
                 <Button
+                    style="@style/ActionButton"
                     android:id="@+id/btn_battery"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="5dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_badge"
-                    android:stateListAnimator="@null"
-                    android:text="② 忽略电池优化"
-                    android:textColor="@color/primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:text="@string/home_battery" />
 
                 <Button
+                    style="@style/ActionButton"
                     android:id="@+id/btn_autostart"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginStart="5dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_badge"
-                    android:stateListAnimator="@null"
-                    android:text="③ 允许自启动"
-                    android:textColor="@color/primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:text="@string/home_start" />
             </LinearLayout>
 
             <TextView
@@ -150,7 +138,7 @@
                 android:background="@drawable/bg_input"
                 android:lineSpacingMultiplier="1.2"
                 android:padding="10dp"
-                android:text="④ 保活建议：在系统最近任务里把「清屏」下拉锁定；部分国产 ROM 需在应用电池设置里选为「无限制」。"
+                android:text="@string/home_keep_alive"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -167,7 +155,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="拦截数据概览"
+                android:text="@string/home_overview"
                 android:textColor="@color/text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -193,7 +181,7 @@
                         android:id="@+id/tv_total"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="0"
+                        android:text="@string/stats_placeholder"
                         android:textColor="@color/primary"
                         android:textSize="26sp"
                         android:textStyle="bold" />
@@ -202,7 +190,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:text="累计跳过"
+                        android:text="@string/home_total"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -223,7 +211,7 @@
                         android:id="@+id/tv_today"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="0"
+                        android:text="@string/stats_placeholder"
                         android:textColor="@color/primary"
                         android:textSize="26sp"
                         android:textStyle="bold" />
@@ -232,7 +220,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:text="今日拦截"
+                        android:text="@string/home_today"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -253,7 +241,7 @@
                         android:id="@+id/tv_jump"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="0"
+                        android:text="@string/stats_placeholder"
                         android:textColor="@color/primary"
                         android:textSize="26sp"
                         android:textStyle="bold" />
@@ -262,23 +250,20 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:text="拦截跳转"
+                        android:text="@string/home_jump"
                         android:textColor="@color/sub"
                         android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
             <Button
+                style="@style/ActionButton"
                 android:id="@+id/btn_stats"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:background="@drawable/bg_badge"
-                android:stateListAnimator="@null"
-                android:text="查看按 APP 统计与明细"
-                android:textColor="@color/primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:text="@string/home_stats"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- 核心拦截设置卡片 -->
@@ -297,7 +282,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="4dp"
-                android:text="核心拦截策略"
+                android:text="@string/home_settings"
                 android:textColor="@color/text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -306,7 +291,7 @@
                 android:id="@+id/sw_skip"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:text="开屏广告自动跳过"
+                android:text="@string/home_skip_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
@@ -319,7 +304,7 @@
                 android:id="@+id/sw_jump"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:text="误触跳转自动返回"
+                android:text="@string/home_jump_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
@@ -332,7 +317,7 @@
                 android:id="@+id/sw_shake"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:text="摇一摇 / 扭一扭加强跳转拦截"
+                android:text="@string/home_shake_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
@@ -345,7 +330,7 @@
                 android:id="@+id/sw_strict"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:text="严格模式（拦截任何瞬时跨应用跳转）"
+                android:text="@string/home_strict_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
@@ -358,21 +343,18 @@
                 android:id="@+id/sw_hint"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:text="拦截成功时弹出 Toast 提示"
+                android:text="@string/home_hint_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
             <Button
+                style="@style/ActionButton"
                 android:id="@+id/btn_rules"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:background="@drawable/bg_badge"
-                android:stateListAnimator="@null"
-                android:text="管理自定义与专属增强规则"
-                android:textColor="@color/primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:text="@string/home_rules"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- 诊断与测试模式卡片 -->
@@ -390,7 +372,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="诊断与截屏取证"
+                android:text="@string/home_diagnostics"
                 android:textColor="@color/text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -400,7 +382,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="2dp"
-                android:text="测试模式（拦截前自动截取广告画面）"
+                android:text="@string/home_test_switch"
                 android:textColor="@color/text"
                 android:textSize="14sp" />
 
@@ -408,21 +390,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:lineSpacingMultiplier="1.2"
-                android:text="测试模式仅在拦截发生瞬间截屏，图片保存在本机私有目录，可用于排查漏拦或误触；关闭后零开销。"
+                android:text="@string/home_test_detail"
                 android:textColor="@color/sub"
                 android:textSize="12sp" />
 
             <Button
+                style="@style/ActionButton"
                 android:id="@+id/btn_test_log"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:background="@drawable/bg_badge"
-                android:stateListAnimator="@null"
-                android:text="查看测试日志与拦截截图"
-                android:textColor="@color/primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:text="@string/home_log"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <TextView
@@ -432,7 +411,7 @@
             android:lineSpacingMultiplier="1.25"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
-            android:text="隐私承诺：清屏不申请 INTERNET 联网权限，不上传任何数据。无障碍服务仅在开屏窗口期读取控件文本与 ID 用于本机匹配，统计与规则全部留在本地 SQLite 数据库。"
+            android:text="@string/home_privacy"
             android:textColor="@color/sub"
             android:textSize="12sp" />
     </LinearLayout>

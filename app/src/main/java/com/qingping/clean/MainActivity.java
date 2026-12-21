@@ -11,50 +11,30 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.widget.CompoundButton;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
+    private final Runnable connectionObserver = this::refreshService;
+    private final PageQuery<StatsDb.Summary> overview = StatsRecorder.query();
     private TextView tvService;
     private TextView tvHint;
     private TextView tvTotal;
     private TextView tvToday;
     private TextView tvJump;
-    private Switch swSkip;
-    private Switch swJump;
-    private Switch swStrict;
-    private Switch swShake;
-    private Switch swHint;
-    private Switch swTest;
-    private boolean binding = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        RuleStore.ensureDefaultImageAdRule(this);
-        RuleStore.ensureDefaultSpecialRule(this);
+        RuleStore.ensureDefaults(this);
 
         tvService = findViewById(R.id.tv_service);
         tvHint = findViewById(R.id.tv_service_hint);
         tvTotal = findViewById(R.id.tv_total);
         tvToday = findViewById(R.id.tv_today);
         tvJump = findViewById(R.id.tv_jump);
-        swSkip = findViewById(R.id.sw_skip);
-        swJump = findViewById(R.id.sw_jump);
-        swStrict = findViewById(R.id.sw_strict);
-        swShake = findViewById(R.id.sw_shake);
-        swHint = findViewById(R.id.sw_hint);
-        swTest = findViewById(R.id.sw_test);
-
-        bindSwitch(swSkip, Prefs.K_SKIP, true);
-        bindSwitch(swJump, Prefs.K_JUMP, true);
-        bindSwitch(swStrict, Prefs.K_STRICT, false);
-        bindSwitch(swShake, Prefs.K_SHAKE, true);
-        bindSwitch(swHint, Prefs.K_HINT, false);
-        bindSwitch(swTest, Prefs.K_TEST_MODE, false);
 
         findViewById(R.id.btn_access).setOnClickListener(v -> showAccessibilityGuide());
         findViewById(R.id.btn_battery).setOnClickListener(v -> requestBatteryWhitelist());
@@ -73,38 +53,40 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ClearScreenService.observeConnection(connectionObserver);
         refresh();
     }
 
-    private void bindSwitch(Switch s, final String key, final boolean def) {
-        s.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (binding) {
-                    return;
-                }
-                Prefs.setBool(MainActivity.this, key, isChecked);
-                if (Prefs.K_SHAKE.equals(key)) {
-                    // 让守护服务立刻重新注册 / 注销加速度传感器
-                    try {
-                        Intent i = new Intent(MainActivity.this, KeepAliveService.class)
-                                .setAction("refresh");
-                        startForegroundService(i);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (Prefs.K_STRICT.equals(key) && isChecked) {
-                    toast("严格模式可能误伤你主动打开的应用，建议只在广告多的场景临时开启");
-                }
-                if (Prefs.K_TEST_MODE.equals(key) && isChecked) {
-                    toast("测试模式已开启：拦截发生前会自动截屏。若截图失败，请把无障碍开关关闭再打开一次让截屏能力生效");
-                }
+    @Override
+    protected void onPause() {
+        ClearScreenService.removeConnectionObserver(connectionObserver);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        overview.cancel();
+        super.onStop();
+    }
+
+    private void bindSwitch(int id, String key, boolean defaultValue) {
+        Switch button = findViewById(id);
+        button.setOnCheckedChangeListener(null);
+        button.setChecked(Prefs.bool(this, key, defaultValue));
+        button.setOnCheckedChangeListener((view, checked) -> {
+            Prefs.setBool(this, key, checked);
+            if (Prefs.K_SHAKE.equals(key)) {
+                // onStartCommand 会按开关与屏幕状态重新同步传感器。
+                BootReceiver.startGuard(this);
+            } else if (checked && Prefs.K_STRICT.equals(key)) {
+                toast(R.string.strict_warning);
+            } else if (checked && Prefs.K_TEST_MODE.equals(key)) {
+                toast(R.string.test_warning);
             }
         });
     }
 
-    private void refresh() {
-        binding = true;
+    private void refreshService() {
         boolean enabled = AccessibilityUtil.isEnabled(this);
         if (enabled) {
             boolean connected = ClearScreenService.isConnected();
@@ -116,38 +98,40 @@ public class MainActivity extends Activity {
             tvService.setTextColor(getColor(R.color.warn));
             tvHint.setText(R.string.service_disabled_hint);
         }
+    }
 
-        int[] t = StatsDb.get(this).totals();
-        tvTotal.setText(String.valueOf(t[0]));
-        tvJump.setText(String.valueOf(t[1]));
-        tvToday.setText(String.valueOf(StatsDb.get(this).todayTotal()));
+    private void refresh() {
+        Context app = getApplicationContext();
+        overview.load(() -> StatsDb.get(app).summary(), summary -> {
+            if (isFinishing() || isDestroyed()) return;
+            String unavailable = getString(R.string.stats_placeholder);
+            tvTotal.setText(summary == null ? unavailable : String.valueOf(summary.skips));
+            tvJump.setText(summary == null ? unavailable : String.valueOf(summary.jumps));
+            tvToday.setText(summary == null ? unavailable : String.valueOf(summary.today));
+        });
 
-        swSkip.setChecked(Prefs.bool(this, Prefs.K_SKIP, true));
-        swJump.setChecked(Prefs.bool(this, Prefs.K_JUMP, true));
-        swStrict.setChecked(Prefs.bool(this, Prefs.K_STRICT, false));
-        swShake.setChecked(Prefs.bool(this, Prefs.K_SHAKE, true));
-        swHint.setChecked(Prefs.bool(this, Prefs.K_HINT, false));
-        swTest.setChecked(Prefs.bool(this, Prefs.K_TEST_MODE, false));
-        binding = false;
+        bindSwitch(R.id.sw_skip, Prefs.K_SKIP, true);
+        bindSwitch(R.id.sw_jump, Prefs.K_JUMP, true);
+        bindSwitch(R.id.sw_strict, Prefs.K_STRICT, false);
+        bindSwitch(R.id.sw_shake, Prefs.K_SHAKE, true);
+        bindSwitch(R.id.sw_hint, Prefs.K_HINT, false);
+        bindSwitch(R.id.sw_test, Prefs.K_TEST_MODE, false);
     }
 
     private void showAccessibilityGuide() {
         new AlertDialog.Builder(this)
-                .setTitle("开启无障碍服务")
-                .setMessage("1. 在「无障碍 → 已下载的服务 / 已安装的应用」里找到「清屏」并开启。\n\n"
-                        + "2. Android 13 及以上，手动安装的 APK 可能提示「受限设置」：先到 系统设置 → 应用 → 清屏 → 右上角 ⋮ → 允许受限设置，再回来开启。\n\n"
-                        + "3. 开启后若仍显示未连接，把开关关掉再打开一次，让系统重新绑定服务。\n\n"
-                        + "清屏不申请联网权限，屏幕内容只在本机用于匹配「跳过」按钮。")
-                .setPositiveButton("前往无障碍设置", (d, w) -> AccessibilityUtil.openSettings(this))
-                .setNeutralButton("应用详情", (d, w) -> AccessibilityUtil.openAppDetails(this))
-                .setNegativeButton("取消", null)
+                .setTitle(R.string.guide_title)
+                .setMessage(R.string.guide_message)
+                .setPositiveButton(R.string.guide_settings, (d, w) -> AccessibilityUtil.openSettings(this))
+                .setNeutralButton(R.string.guide_details, (d, w) -> AccessibilityUtil.openAppDetails(this))
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
     private void requestBatteryWhitelist() {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
-            toast("已经在电池优化白名单中");
+            toast(R.string.battery_already_allowed);
             return;
         }
         try {
@@ -158,7 +142,7 @@ public class MainActivity extends Activity {
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception ignored) {
-                toast("请手动在设置里把清屏设为「不优化 / 无限制」");
+                toast(R.string.battery_manual);
             }
         }
     }
@@ -171,7 +155,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void toast(String msg) {
+    private void toast(int msg) {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
     }
 }

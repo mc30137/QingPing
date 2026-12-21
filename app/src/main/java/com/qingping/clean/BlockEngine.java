@@ -36,7 +36,8 @@ public final class BlockEngine {
             "com.sohu.inputmethod.sogou", "com.baidu.input", "com.iflytek.inputmethod",
             "com.tencent.qqpinyin", "com.android.packageinstaller",
             "com.google.android.packageinstaller",
-            "com.miui.securitycenter", "com.huawei.systemmanager",
+            "com.miui.securitycenter", "com.miui.securitycore", "com.miui.systemAdSolution",
+            "com.huawei.systemmanager",
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.miui.permcenter", "com.android.permissionsmodule",
             "com.samsung.android.permissioncontroller", "com.coloros.permcenter",
@@ -173,6 +174,7 @@ public final class BlockEngine {
                 || pkg.contains("intentresolver")
                 || pkg.contains("healthconnect")
                 || pkg.startsWith("com.miui.securitycenter")
+                || pkg.equals("com.miui.securitycore")
                 || pkg.startsWith("com.google.android.gms")
                 || pkg.startsWith("com.google.android.gsf")
                 || pkg.equals("com.huawei.hwid")

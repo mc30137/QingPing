@@ -68,7 +68,7 @@ for p in (RES / "values").glob("*.xml"):
         if child.tag in values_tag:
             name = child.get("name")
             if name:
-                defs[values_tag[child.tag]].add(name.replace(".", "_"))
+                defs[values_tag[child.tag]].add(name)
 
 check("资源定义非空", all(defs[k] for k in ("layout", "drawable", "string", "id")),
       str({k: len(v) for k, v in defs.items()}))
@@ -84,13 +84,15 @@ for p in xml_files:
                   f"在 {p.relative_to(ROOT)} 中引用但未定义")
 
 # ---------- 4. Java 中的 R.xxx 引用 ----------
+# XML 中父子样式以点号分隔，生成的 R.style 字段才改成下划线。
+java_defs = {kind: {name.replace(".", "_") for name in names} for kind, names in defs.items()}
 java_files = sorted(JAVA.glob("*.java"))
 check("Java 源文件数量", len(java_files) >= 15, f"找到 {len(java_files)} 个")
 for p in java_files:
     src = read(p)
     # 只匹配本项目的 R；android.R.* 是系统资源，不在本工程资源表中
     for kind, name in re.findall(r'(?<![A-Za-z0-9_.])R\.([a-z]+)\.([A-Za-z0-9_]+)', src):
-        if kind in defs and name not in defs[kind]:
+        if kind in java_defs and name not in java_defs[kind]:
             check(f"Java 资源引用 R.{kind}.{name}", False, f"在 {p.name} 中引用但未定义")
     for name in re.findall(r'findViewById\(R\.id\.([A-Za-z0-9_]+)\)', src):
         if name not in defs["id"]:
@@ -162,6 +164,15 @@ required_perm = ["RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE",
 for perm in required_perm:
     check(f"权限 {perm}", perm in manifest_src)
 check("未声明 INTERNET（隐私要求）", "android.permission.INTERNET" not in manifest_src)
+application = manifest_root.find("application")
+check("禁止自动备份", application.get(ANDROID_NS + "allowBackup") == "false")
+check("声明本机数据排除规则", application.get(ANDROID_NS + "dataExtractionRules") == "@xml/data_extraction_rules")
+extraction = RES / "xml" / "data_extraction_rules.xml"
+if extraction.exists():
+    for target in ("cloud-backup", "device-transfer"):
+        excluded = {item.get("domain") for item in ET.parse(extraction).findall(f"{target}/exclude")
+                    if item.get("path") == "."}
+        check(f"{target} 排除本机数据", {"database", "sharedpref", "external", "file", "root"} == excluded)
 check("无障碍服务 meta-data", "@xml/accessibility_config" in manifest_src)
 check("前台服务类型 specialUse", 'android:foregroundServiceType="specialUse"' in manifest_src)
 check("开机广播", "android.intent.action.BOOT_COMPLETED" in manifest_src)

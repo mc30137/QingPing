@@ -33,7 +33,7 @@ public final class SplashControllerTest {
         final String pkg;
         boolean enhanced, allowed = true, active = true, accepted = true, missing, broken;
         int reads, shots, x, y;
-        Runnable beforeRefresh;
+        Runnable beforeRefresh, beforeDispatch;
 
         Phone(String pkg) {
             this.pkg = pkg;
@@ -63,9 +63,10 @@ public final class SplashControllerTest {
             return missing ? null : root;
         }
         @Override public boolean stillActive(String name, int window) {
+            if (beforeDispatch != null) beforeDispatch.run();
             return active && window == root.windowId && name.equals(root.pkg);
         }
-        @Override public String testShot(String name) { return "shot" + ++shots; }
+        @Override public ShotFiles.Request testShot(String name) { return new ShotFiles().request("shot" + ++shots); }
         @Override public boolean dispatchTap(String name, int x, int y, Consumer<Boolean> callback) {
             this.x = x;
             this.y = y;
@@ -73,7 +74,7 @@ public final class SplashControllerTest {
             if (broken) throw new IllegalStateException("模拟系统拒绝手势");
             return accepted;
         }
-        @Override public void onSkipped(String name, String shot) { events.add(name + "/" + shot); }
+        @Override public void onSkipped(String name, ShotFiles.Request shot) { events.add(name + "/" + shot.pkg); }
     }
 
     private static void success() {
@@ -174,6 +175,10 @@ public final class SplashControllerTest {
         stopped.beforeRefresh = stopped.controller::stop;
         stopped.start();
         check(stopped.gestures.isEmpty() && stopped.tasks.size() == 0, "复查期间取消后不能再派发手势");
+        Phone paused = new Phone(APP);
+        paused.beforeDispatch = () -> paused.allowed = false;
+        paused.start();
+        check(paused.gestures.isEmpty(), "最后复核时暂停服务，不能再派发手势");
     }
 
     private static void unsuccessful() {
@@ -299,6 +304,85 @@ public final class SplashControllerTest {
         check(p.events.isEmpty() && p.tasks.size() == 0, "超时后不能根据新页面补记");
     }
 
+    private static void lateButton() {
+        Phone p = new Phone(APP);
+        p.root.children.clear();
+        p.start();
+        p.tasks.advance(WindowTracker.SPLASH_MS - 50);
+        p.root.children.add(p.button);
+        p.controller.onEvent(APP, p.tasks.now());
+        check(p.gestures.size() == 1, "普通窗口结束前命中迟到按钮");
+        p.root.children.clear();
+        p.tasks.advance(100);
+        p.gestures.get(0).accept(true);
+        p.tasks.advance(160);
+        check(p.events.isEmpty(), "普通窗口结束后仍需两次可靠缺失");
+        p.tasks.advance(200);
+        check(p.events.size() == 1 && p.tasks.size() == 0, "普通窗口结束后仍能确认已派发手势");
+
+        Phone visible = new Phone(APP);
+        visible.controller.start(APP, visible.tasks.now() - WindowTracker.SPLASH_MS, 1000, 2000);
+        visible.tasks.advance(0);
+        visible.gestures.get(0).accept(true);
+        visible.tasks.advance(3000);
+        check(visible.gestures.size() == 1 && visible.events.isEmpty() && visible.tasks.size() == 0,
+                "普通窗口到期后只有复查，不延长点击或确认窗口");
+
+        Phone slow = new Phone(APP);
+        slow.beforeDispatch = () -> slow.tasks.block(51);
+        slow.controller.start(APP, slow.tasks.now() - WindowTracker.SPLASH_MS + 50, 1000, 2000);
+        slow.tasks.advance(0);
+        check(slow.gestures.isEmpty() && slow.tasks.size() == 0, "最后复核跨过截止时间，不派发新手势");
+
+        Phone retry = new Phone(APP);
+        retry.start();
+        retry.gestures.get(0).accept(true);
+        retry.beforeDispatch = () -> retry.tasks.block(SplashSession.CONFIRM_TIMEOUT_MS);
+        retry.tasks.advance(5000);
+        check(retry.gestures.size() == 1 && retry.events.isEmpty() && retry.tasks.size() == 0,
+                "重试复核超时不能刷新原手势的确认期限");
+
+        Phone timeout = new Phone(APP);
+        timeout.start();
+        timeout.tasks.advance(SplashSession.CONFIRM_TIMEOUT_MS - 1);
+        timeout.gestures.get(0).accept(true);
+        timeout.tasks.advance(1);
+        check(!timeout.controller.session().pending(), "临近截止的手势回调不能推迟超时清理");
+    }
+
+    private static void reliableEvidence() {
+        for (String newId : new String[]{null, APP + ":id/other_button"}) {
+            Phone changed = new Phone(APP);
+            changed.start();
+            changed.gestures.get(0).accept(true);
+            changed.button.id = newId;
+            changed.button.text = "Skip 2";
+            changed.tasks.advance(1000);
+            check(changed.events.isEmpty() && changed.gestures.size() == 1,
+                    "倒计时更换 ID 不能当成消失，也不重试 " + newId);
+        }
+
+        Phone p = new Phone(APP);
+        p.start();
+        p.root.children.clear();
+        p.gestures.get(0).accept(true);
+        p.gestures.get(0).accept(false);
+        p.tasks.advance(150);
+        p.root.windowId++;
+        p.tasks.advance(160);
+        check(p.events.isEmpty(), "不同窗口各缺失一次不能合并记账");
+        p.tasks.advance(200);
+        check(p.events.size() == 1, "忽略重复回调，新主页稳定两次缺失允许确认");
+
+        Phone next = new Phone(APP);
+        next.start();
+        next.gestures.get(0).accept(true);
+        next.root.windowId++;
+        next.tasks.advance(1800);
+        check(next.events.isEmpty() && next.gestures.size() == 1 && !next.controller.session().pending(),
+                "同包新窗口的同名控件不能继承重试");
+    }
+
     private static void windowSequence() {
         Phone p = new Phone(APP);
         WindowTracker w = new WindowTracker();
@@ -325,7 +409,62 @@ public final class SplashControllerTest {
                 "同次解锁不重复启动控制器");
     }
 
+    private static void campusCountdown() {
+        Phone p = new Phone(SPORT);
+        p.enhanced = true;
+        p.button.id = CampusAdPolicy.COUNTDOWN;
+        p.button.text = "4S | 跳过";
+        p.button.h = 40;
+        p.start();
+        p.tasks.advance(649);
+        check(p.gestures.isEmpty(), "校园组合倒计时初次可见时不立即碰触广告");
+        p.button.x -= 20;
+        p.tasks.advance(1);
+        check(p.gestures.size() == 1 && p.x == 895, "等待后按最新跳过文字位置点击");
+        p.controller.stop();
+        p.start();
+        p.root.children.clear();
+        p.tasks.advance(1200);
+        check(p.gestures.size() == 1, "新会话不复用旧等待时间和按钮位置");
+    }
+
+    private static void campusSettle() {
+        for (int i = 0; i < 7; i++) {
+            Phone p = campus();
+            p.button.id = CampusAdPolicy.AD_CLOSE;
+            p.start();
+            p.tasks.advance(600);
+            check(p.gestures.isEmpty() && p.shots == 0, "首页广告刚出现不派发 " + i);
+            if (i == 0) p.button.x -= 10;
+            if (i == 1) p.root.windowId++;
+            if (i == 2) p.button.focused = true;
+            if (i == 3) p.active = false;
+            if (i == 4) p.enhanced = false;
+            if (i == 5) p.controller.stop();
+            if (i == 6) p.root.pkg = "com.android.permissioncontroller";
+            p.tasks.advance(100);
+            check(p.gestures.isEmpty() && p.events.isEmpty(), "移动、换窗、输入、关闭或授权放弃触摸 " + i);
+            p.controller.stop();
+            check(p.tasks.size() == 0, "取消后没有延迟手势 " + i);
+        }
+        Phone late = campus();
+        late.button.id = CampusAdPolicy.AD_CLOSE;
+        late.root.children.clear();
+        late.start();
+        late.tasks.advance(65000);
+        late.root.children.add(late.button);
+        late.controller.onEvent(SPORT, late.tasks.now());
+        late.tasks.advance(650);
+        check(late.gestures.size() == 1, "长驻广告等待后主动复核，不依赖新的内容事件");
+        late.root.children.clear();
+        late.gestures.get(0).accept(true);
+        late.tasks.advance(500);
+        check(late.events.size() == 1 && late.tasks.size() == 0, "长驻广告复核后仍须两次可靠缺失");
+    }
+
     public static void main(String[] args) {
+        campusSettle();
+        campusCountdown();
         success();
         staleCallbacks();
         guards();
@@ -333,6 +472,8 @@ public final class SplashControllerTest {
         coordinate();
         ruleChanges();
         delayedConfirmation();
+        lateButton();
+        reliableEvidence();
         unreliableWindow();
         windowSequence();
         check(Log.warnings == 1, "只有模拟系统拒绝手势产生警告");

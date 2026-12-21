@@ -15,7 +15,7 @@ final class WindowTracker {
     private String prevPkg;
     private long prevPkgSwitchAt;
     private long lastWinCheckAt;
-    private long campusAdAt = -1;
+    final CampusGuard campus = new CampusGuard();
 
     WindowTracker() {
         this(new JumpState());
@@ -34,10 +34,16 @@ final class WindowTracker {
     }
 
     boolean onUserClick(String pkg, long now) {
-        if (protectedWindow()) {
-            return false;
+        return onUserClick(pkg, now, false);
+    }
+
+    boolean onUserClick(String pkg, long now, boolean adSource) {
+        if (protectedWindow() || !jumpState.recordUserClick(pkg, now)) return false;
+        if (campusForeground() && lastPkg.equals(pkg)) {
+            if (adSource) campus.adInteraction(now);
+            else campus.clear();
         }
-        return jumpState.recordUserClick(pkg, now);
+        return true;
     }
 
     void onAutoClick(String pkg, long now) {
@@ -56,7 +62,7 @@ final class WindowTracker {
 
     void campusAdInteraction(long now) {
         if (campusForeground()) {
-            campusAdAt = now;
+            campus.adInteraction(now);
         }
     }
 
@@ -64,9 +70,21 @@ final class WindowTracker {
         return campusForeground() && !protectedWindow() && BlockEngine.isSplashAdTarget(pkg);
     }
 
-    private boolean recentCampusAd(long now) {
-        return campusAdAt >= 0 && now >= campusAdAt && now - campusAdAt <= 4000;
+    boolean campusRetry(String target, long now, boolean shakeEnabled) {
+        return campusTarget(target) && campus.watching(now, shakeEnabled)
+                && !jumpState.hasRecentUserClick(target, now)
+                && !jumpState.hasAbandonedUserClick(lastPkg, now);
     }
+
+    // 延迟外跳必须继续经过 BlockEngine 的来源、排除名单、开关、放弃和冷却判定。
+    private boolean delayedCampusJump(String target, long now, boolean shakeEnabled) {
+        return (campus.afterAd(now) || campus.afterMotion(now, shakeEnabled))
+                && !BlockEngine.isPaymentOrSocialPkg(target)
+                && !jumpState.hasRecentUserClick(lastPkg, now)
+                && !jumpState.hasRecentUserClick(target, now)
+                && !jumpState.hasAbandonedUserClick(lastPkg, now);
+    }
+
     // 只记录受保护窗口的归属，不更新跨包来源。锁屏期间的系统窗口可能没有退出事件。
     private String protectedPkg;
 
@@ -90,6 +108,25 @@ final class WindowTracker {
     }
 
     enum Action { IGNORE, KEEP, LEAVE, START, BLOCK }
+    enum CampusWindow { NORMAL, RELAY, LANDING, IGNORE_LANDING }
+
+    // 同包广告页不经过跨包提交。中转层只提供证据，不在其上返回。
+    CampusWindow campusWindow(String pkg, CharSequence cls, int window, long now, Options options) {
+        if (!options.enhanced || !options.jump || !campusForeground() || protectedWindow()) {
+            return CampusWindow.NORMAL;
+        }
+        if (CampusGuard.systemRelay(pkg, cls)) return CampusWindow.RELAY;
+        if (!BlockEngine.SPECIAL_PKG.equals(pkg)) return CampusWindow.NORMAL;
+        if (CampusGuard.named(cls, CampusGuard.RELAY)) {
+            if (campus.watching(now, options.shake) || !jumpState.hasRecentUserClick(pkg, now)) {
+                campus.adInteraction(now);
+            }
+            return CampusWindow.RELAY;
+        }
+        if (!CampusGuard.named(cls, CampusGuard.LANDING)) return CampusWindow.NORMAL;
+        return window >= 0 && campus.watching(now, options.shake)
+                ? CampusWindow.LANDING : CampusWindow.IGNORE_LANDING;
+    }
 
     static final class Change {
         final Action action;
@@ -157,6 +194,7 @@ final class WindowTracker {
 
     boolean onWindowsChanged(String fg, CharSequence cls, long now, SplashSession active) {
         if (protectedWindow() || lastPkg == null || lastPkg.equals(fg) || !scanAllowed(fg, cls)
+                || jumpState.isAbandoned(lastPkg, fg)
                 || scanning(fg, active, now)
                 || (guarded(now, active) && BlockEngine.isSplashAdTarget(fg))
                 || BlockEngine.suppressReturnScan(lastPkg, returning(fg, now), false)) {
@@ -204,13 +242,15 @@ final class WindowTracker {
         BlockEngine.Decision decision = null;
         if (changed && from != null) {
             boolean enhanced = options.enhanced && campusForeground();
-            boolean adClick = enhanced && recentCampusAd(now);
+            boolean adClick = enhanced && campus.recentAd(now);
             // 返回上个包只是支付回跳的启发式信号，已识别支付窗口始终豁免。
             if (enhanced && !payment && (adClick || BlockEngine.isSplashAdTarget(pkg))) {
                 back = false;
             }
+            boolean guard = guarded(now, active) || adClick
+                    || (enhanced && delayedCampusJump(pkg, now, options.shake));
             decision = BlockEngine.onWindowSwitch(from, pkg, gap, now, options.jump,
-                    options.strict, options.shake, enhanced, guarded(now, active) || adClick,
+                    options.strict, options.shake, enhanced, guard,
                     back, jumpState);
             if (decision.block) {
                 return new Change(Action.BLOCK, from, gap, back, decision);
@@ -227,7 +267,15 @@ final class WindowTracker {
             jumpState.clearAbandoned();
         } else {
             jumpState.onWindowCommitted(pkg);
-            campusAdAt = -1;
+            if (options.enhanced && options.jump && !back && BlockEngine.SPECIAL_PKG.equals(pkg)) {
+                campus.enter(now);
+            } else {
+                campus.clear();
+            }
+        }
+        if (!changed && options.enhanced && options.jump && campusForeground()
+                && CampusGuard.named(className, CampusGuard.SPLASH) && !campus.watching(now, options.shake)) {
+            campus.enter(now);
         }
         lastPkg = pkg;
         lastWindowAt = now;

@@ -20,12 +20,13 @@ final class SplashSession {
     private boolean traversed;
     private long lastCloseQuery = -1;
     private long lastTap;
-    private long firstMissing;
+    private long firstMissing = -1;
+    private int missingWindow;
     private int attempts;
     private boolean inFlight;
     private boolean finished;
     private boolean sawButton;
-    String shot;
+    ShotFiles.Request shot;
     private final List<SplashScanner.Target> failed = new ArrayList<>();
 
     boolean suppressed(SplashScanner.Target target) {
@@ -64,6 +65,12 @@ final class SplashSession {
         return !policy.continuous && now - enter > WindowTracker.SPLASH_MS;
     }
 
+    // 12 秒后可继续确认原手势，不能用确认时间延长点击窗口。
+    boolean canDispatch(long now, boolean coordinate) {
+        return now >= enter && !busy() && !confirmationExpired(now)
+                && (now - enter <= WindowTracker.SPLASH_MS || (policy.continuous && !coordinate));
+    }
+
     // 事件与主动轮询共用节流。按钮确认不受长驻降频或慢查询退避影响。
     boolean beginScan(long now) {
         long age = now - enter;
@@ -99,7 +106,11 @@ final class SplashSession {
     }
 
     boolean confirmationExpired(long now) {
-        return pending() && now - lastTap >= CONFIRM_TIMEOUT_MS;
+        return pending() && remainingConfirmation(now) == 0;
+    }
+
+    long remainingConfirmation(long now) {
+        return now < lastTap ? 0 : Math.max(0, CONFIRM_TIMEOUT_MS - (now - lastTap));
     }
 
     boolean takeFallback(long now) {
@@ -120,7 +131,7 @@ final class SplashSession {
 
     private void abandonButton() {
         attempts = 0;
-        firstMissing = 0;
+        firstMissing = -1;
         inFlight = false;
         shot = null;
         finished = finished || !policy.continuous;
@@ -138,19 +149,23 @@ final class SplashSession {
         return attempts > 0;
     }
 
-    // 未完成的查询或窗口变化不能充当节点消失的证据。
     Step observe(long now, boolean reliable, boolean present) {
+        return observe(now, reliable, present, 0);
+    }
+
+    // 开屏进入主页可能换窗口。两个不同窗口的缺失不能合在一起记账。
+    Step observe(long now, boolean reliable, boolean present, int windowId) {
         if (finished) {
             return Step.STOP;
         }
         if (inFlight || !reliable) {
-            firstMissing = 0;
+            firstMissing = -1;
             return Step.WAIT;
         }
         if (present) {
             sawButton = true;
-            firstMissing = 0;
-            if (attempts == 0 || (attempts < 4 && now - lastTap >= 300)) {
+            firstMissing = -1;
+            if (canDispatch(now, false) && (attempts == 0 || (attempts < 4 && now - lastTap >= 300))) {
                 return Step.TAP;
             }
             if (attempts >= 4 && now - lastTap >= 600) {
@@ -158,13 +173,14 @@ final class SplashSession {
                 return Step.STOP;
             }
         } else if (pending()) {
-            if (firstMissing == 0) {
+            if (firstMissing < 0 || missingWindow != windowId) {
                 firstMissing = now;
+                missingWindow = windowId;
             } else if (now - firstMissing >= 120) {
                 confirmedAt = now;
                 finished = !policy.continuous;
                 attempts = 0;
-                firstMissing = 0;
+                firstMissing = -1;
                 return Step.CONFIRM;
             }
         }

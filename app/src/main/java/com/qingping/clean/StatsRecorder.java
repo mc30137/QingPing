@@ -3,27 +3,78 @@ package com.qingping.clean;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
+import android.widget.Toast;
 
+import java.io.File;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
-/** 写入、清空与通知在同一线程上按顺序执行。队列只保存应用上下文和不可变事件参数。 */
+/** 统计读写按入队顺序执行。导出只在队列内取明细，文件操作另用线程。 */
 final class StatsRecorder {
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean refreshPending = new AtomicBoolean();
 
+    private static final ExecutorService EXPORT = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean exporting = new AtomicBoolean();
+
     private StatsRecorder() {}
 
-    static void record(Context context, String pkg, int type, String how, String shot) {
+    static <T> PageQuery<T> query() {
+        return new PageQuery<>(IO, MAIN::post, e -> Log.e("QingPing", "stats load failed", e));
+    }
+
+    static void exportCsv(Context context) {
+        Context app = context.getApplicationContext();
+        if (!exporting.compareAndSet(false, true)) {
+            Toast.makeText(app, R.string.stats_export_busy, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        IO.execute(() -> {
+            try {
+                List<StatsDb.Event> events = StatsDb.get(app).allEvents();
+                EXPORT.execute(() -> writeCsv(app, events));
+            } catch (RuntimeException e) {
+                exportDone(app, app.getString(R.string.stats_export_failed, e.getMessage()));
+            }
+        });
+    }
+
+    private static void writeCsv(Context app, List<StatsDb.Event> events) {
+        try {
+            File dir = app.getExternalFilesDir(null);
+            if (dir == null) {
+                exportDone(app, app.getString(R.string.storage_unavailable));
+                return;
+            }
+            File out = StatsCsv.write(dir, events, pkg -> AppLabel.name(app, pkg));
+            exportDone(app, app.getString(R.string.stats_export_done, out.getAbsolutePath()));
+        } catch (Exception e) {
+            exportDone(app, app.getString(R.string.stats_export_failed, e.getMessage()));
+        }
+    }
+
+    private static void exportDone(Context app, String message) {
+        exporting.set(false);
+        MAIN.post(() -> Toast.makeText(app, message, Toast.LENGTH_LONG).show());
+    }
+
+    static void record(Context context, String pkg, int type, String how, ShotFiles.Request shot) {
         Context app = context.getApplicationContext();
         long at = System.currentTimeMillis();
         ZoneId zone = ZoneId.systemDefault();
         IO.execute(() -> {
-            StatsDb.get(app).record(pkg, type, how, shot, at, zone);
+            String path = shot == null ? null : ShotCapture.pathOf(app, shot);
+            StatsDb.get(app).record(pkg, type, how, path, at, zone);
             refresh(app);
         });
     }
@@ -33,12 +84,16 @@ final class StatsRecorder {
         if (refreshPending.compareAndSet(false, true)) {
             IO.schedule(() -> {
                 refreshPending.set(false);
-                Notify.refreshGuard(app);
+                try {
+                    Notify.refreshGuard(app, StatsDb.get(app).summary());
+                } catch (RuntimeException e) {
+                    Log.e("QingPing", "guard stats failed", e);
+                }
             }, 250, TimeUnit.MILLISECONDS);
         }
     }
 
-    static void clear(Context context, java.util.function.Consumer<Boolean> done) {
+    static void clear(Context context, Consumer<Boolean> done) {
         Context app = context.getApplicationContext();
         IO.execute(() -> {
             boolean success = StatsDb.get(app).clear();
@@ -47,12 +102,17 @@ final class StatsRecorder {
         });
     }
 
-    static void clearShots(Context context, java.util.function.IntConsumer done) {
+    static void clearShots(Context context, IntConsumer done) {
         Context app = context.getApplicationContext();
-        IO.execute(() -> {
-            int count = ShotCapture.clearAll(app);
-            StatsDb.get(app).clearShots();
-            MAIN.post(() -> done.accept(count));
-        });
+        CompletableFuture<Integer> files = ShotCapture.clearAll(app);
+        CompletableFuture<Void> links = CompletableFuture.runAsync(() -> StatsDb.get(app).clearShots(), IO);
+        files.thenCombine(links, (count, ignored) -> count).whenCompleteAsync((count, error) -> {
+            if (error != null) {
+                Log.e("QingPing", "clear shots failed", error);
+                done.accept(-1);
+            } else {
+                done.accept(count);
+            }
+        }, MAIN::post);
     }
 }

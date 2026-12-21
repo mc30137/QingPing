@@ -1,23 +1,29 @@
 # 清屏当前交接
 
-更新于 2026-12-18。分支 `main`，代码基线为 `3d2427c`（v1.21 / versionCode 22），本轮已完成记忆与文档归档。先核对 `git status -sb -uall` 和 `git log -3 --oneline`。
+2026-12-21，main 本轮起点 9eb6b39，应用仍为 v1.21（22）。接手先核对 git status -sb -uall 和 git log -3 --oneline。
 
-## 本轮完成
+## 12 月 21 日校园专项
 
-- SQLite v3 将今日计数与 500 条明细上限分开。确认时记录时区，按包、按日和明细同事务写入或清空。v1/v2 升级补列并回填现有明细中的昨天和今天，已被裁掉的历史明细无法恢复。
-- 测试日志用 ShotLoader 后台解码和缓存缩略图，隔离行复用、关闭、刷新后的旧回调。整理统计和日志页字符串。未改无障碍能力和跳过策略。
-- 后续改动包括 ClearScreenService、MainActivity、BootReceiver、Notify、BlockEngine、tools/BlockEngineTest.java。合并解绑清理，按当前实例隔离旧回调，移除低于 minSdk 26 的冗余分支，用 Locale.ROOT 处理包名。
-- 记忆与文档归档：将 `.workbuddy/memory/2026-11-05.md` 按日期无损拆分为 2026-11-05 至 2026-11-11 共 6 份，规范化 `2026-12-17.md` 与 `.workbuddy/README.md` 索引，补齐 `docs/archive/`（v1.13/v1.20/v1.21 沿革与否决方案）及 `README.md` v1.20 记录，并将一次性迁移指南迁至 `docs/archive/migration_to_antigravity.md`。
+- SplashPolicy、CampusAdPolicy、SplashScanner、SplashController。用户授权校园 tev_countdown 分隔式组合按钮点右半文字中心。优先快速跳过，外跳后尝试返回。组合按钮与 ad_close 初次命中等待 650 ms 再复核。
+- 新增 CampusGuard。KeepAliveService、ClearScreenService、WindowTracker、JumpController、JumpCoordinator、BlockEngine 增加校园微动、延迟外跳、站内广告页和商业落地页补救。小米应用分身选择器按用户要求留给本人处理，不能代选或取消。
+- tools 下 test_behavior.py、BlockEngineTest、WindowTest、JumpCoordinatorTest、ScannerTest、SplashControllerTest 已更新。同改 AGENTS、README、导航、开屏/跳转/校园契约与真机记录索引。
+- 自检 176/176、JVM 10 套 651 项，Debug、Release、lintDebug、存储回归编译成功。Lint 0 错误、3 条既有警告。Debug 签名通过，无 INTERNET。已装 Debug ac60d5fa…dc57，清屏与钱包均绑定。
+- [真机记录](.workbuddy/memory/2026-12-21.md)。拿起手机观察到微动，无法确认触发原因。最终包三轮两轮回到首页，一轮站内广告返回后超时未记账并出现小米分身选择器，已按用户要求保留。商业目标持续停留后补按仅离线验证，后续关注真实样例。真机操作前重新弹窗。
 
-## 验证与设备
+## 12 月 20 日工作
 
-- 代码基线（`3d2427c`）：自检 150/150，JVM 6 套 406 项全过，assembleDebug 和 lintDebug 成功，Lint 0 错误、59 警告。隔离库与合成图片真机回归 36 项通过。详见[当天记录](.workbuddy/memory/2026-12-17.md)。
-- 小米 23117RK66C 已从 v1.20 覆盖安装 v1.21（22）原包（91d7e57e…0d23）。迁移前后汇总、今日和明细一致，验证统计页排序和滚动、日志空态、单条缩略图与大图预览控件、刷新。百度网盘冷启动确认一次跳过，累计 840 → 841、今日 13 → 14、跳转维持 77，明细仍为 500。
-- 23:49 已覆盖安装后续重构包（同版本号，默认 Debug 输出 ea439f9f…fd29，与手机一致）。仅启动清屏验证连接和统计，重绑后无告警误报，清屏与小米钱包均已绑定。未在此包重测网盘。
-- 手机已回桌面，自动熄屏 300000 ms。测试模式已恢复关闭，手机留有本次 1 张测试截图，无待处理设备操作或后台任务。
+- 统计与通知。StatsActivity、MainActivity、TestLogActivity、StatsDb、StatsRecorder、Notify、KeepAliveService、AppLabel，新增 PageQuery、RowLoader、StatsCsv。后台查询，过期回填失效，CSV 独立写入并原子替换。
+- 截图。ShotCapture、ShotLoader、新增 ShotFiles，控制器和 ClearScreenService 改传截图请求。清空使旧请求失效。无障碍能力与 SQLite v3 保持原样。
+- 开屏与返回。SplashController、SplashSession、SplashScanner、ClearScreenService、JumpController、JumpCoordinator、WindowTracker，区分点击期与确认期，隔离窗口和回调，轮转延迟查询，限制坐标复核和 BACK 超时。更新 BehaviorTest、ScannerTest、SplashControllerTest、JumpCoordinatorTest、Handler 与 AccessibilityNodeInfo 测试替身及开屏、跳转、规则契约。
+- 规则与连接。Rule、RuleStore、RulesActivity、新增 RuleInput、ServiceBinding。拒绝溢出延迟，默认规则同批初始化，首页订阅服务状态。
+- Manifest、备份排除 XML、首页/规则/统计/日志布局和资源。更新 tools 下的工程自检、JVM 及存储测试，新增 PageQueryTest、RuleInputTest、RuleStoreTest、ServiceBindingTest、ShotFilesTest。同步 README、PROJECT_INDEX、存储/规则/测试契约、.workbuddy 索引和当天记录。
 
-## 后续与用户偏好
+## 12 月 20 日验证与设备
 
-- 实际截图仅一条，长列表快速滚动复用待验证。后续可继续处理剩余 Lint 警告。清空和故障注入使用隔离数据。
-- [真机测试](docs/contracts/testing.md) 前用当前宿主应用交互弹窗说明涉及的应用并提醒解锁。Codex 中用 Codex 自带弹窗，不用 Windows 系统弹窗。再次锁屏后重新提醒。保留自动熄屏和其他无障碍服务。
-- 暂缓运动世界校园随机强制跳转，等实际复现再处理。不主动启动该应用或模拟广告跳转。
+- 自检 173/173，JVM 10 套 520 项通过，Android 隔离回归 70 项通过。assembleDebug、assembleRelease 和 lintDebug 成功，Lint 0 错误、3 警告。Debug 签名通过，APK 无 INTERNET。
+- [本轮真机记录](.workbuddy/memory/2026-12-20.md)。已覆盖安装 Debug 2c8b60bc…e4db，哈希一致。清屏启动成功，清屏和钱包均绑定，通知正常，数据库和偏好校验值不变。复核时清屏不在前台，保留用户当前页面，未核对首页文字。自动熄屏仍为 300000 ms。隔离目录已清理，无遗留任务。
+- 上轮 UI、导出与日志预览验证见 [12 月 18 日记录](.workbuddy/memory/2026-12-18.md)。
+
+## 后续边界
+
+- 12 月 20 日未启动其他应用。系统截屏未在最终包复测，长列表使用合成数据。后续真机验证遵循[测试契约](docs/contracts/testing.md)，保留自动熄屏和其他服务。

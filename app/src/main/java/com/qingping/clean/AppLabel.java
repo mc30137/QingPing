@@ -4,13 +4,25 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
-
-import java.util.HashMap;
-import java.util.Map;
+import android.util.LruCache;
 
 /** 把包名显示成应用名与图标。Android 11+ 依赖 Manifest 里的 &lt;queries&gt; 声明。 */
 public final class AppLabel {
-    private static final Map<String, String> CACHE = new HashMap<>();
+    private static final LruCache<String, String> CACHE = new LruCache<>(128);
+
+    static final class Badge {
+        final String label;
+        final Drawable.ConstantState icon;
+
+        Badge(Context app, String pkg) {
+            label = name(app, pkg);
+            icon = iconState(app, pkg);
+        }
+    }
+
+    static String cachedName(String pkg) {
+        return pkg == null ? "未知应用" : CACHE.get(pkg);
+    }
 
     private AppLabel() {
     }
@@ -35,11 +47,11 @@ public final class AppLabel {
         return result;
     }
 
-    public static Drawable icon(Context c, String pkg) {
+    private static Drawable.ConstantState iconState(Context c, String pkg) {
         try {
-            return c.getPackageManager().getApplicationIcon(pkg);
+            return c.getPackageManager().getApplicationIcon(pkg).getConstantState();
         } catch (Exception e) {
-            return c.getDrawable(android.R.drawable.sym_def_app_icon);
+            return null;
         }
     }
 

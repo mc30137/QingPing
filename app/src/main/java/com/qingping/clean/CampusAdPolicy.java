@@ -1,5 +1,6 @@
 package com.qingping.clean;
 
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.Arrays;
@@ -9,12 +10,15 @@ import java.util.Locale;
 /** 运动世界校园的节点特征和长驻扫描参数。广告主体只提供上下文，不能作为点击目标。 */
 final class CampusAdPolicy extends SplashPolicy {
     static final CampusAdPolicy INSTANCE = new CampusAdPolicy();
+    static final String COUNTDOWN = Rule.SPECIAL_PKG + ":id/tev_countdown";
+    static final String AD_CLOSE = Rule.SPECIAL_PKG + ":id/ad_close";
+    static final long SETTLE_MS = 650;
     private static final long ACTIVE_POLL_MS = 60_000;
 
     private CampusAdPolicy() {
         super(Arrays.asList("跳过", "skip", "关闭", "×", "✕", "close"),
                 Arrays.asList(Rule.SPECIAL_PKG + ":id/tianmu_suspend_iv_close",
-                        Rule.SPECIAL_PKG + ":id/ad_close"), true);
+                        AD_CLOSE), true);
     }
 
     @Override
@@ -44,6 +48,10 @@ final class CampusAdPolicy extends SplashPolicy {
         return Rule.SPECIAL_PKG.equals(pkg) && cls != null && cls.toString().contains("LoginActivity");
     }
 
+    static boolean needsSettle(String id) {
+        return COUNTDOWN.equals(id) || AD_CLOSE.equals(id);
+    }
+
     @Override
     long matchDelay(List<Rule> rules, String pkg, AccessibilityNodeInfo node, float top) {
         if (!Rule.SPECIAL_PKG.equals(pkg) || !belongsToCampus(node)) {
@@ -68,6 +76,23 @@ final class CampusAdPolicy extends SplashPolicy {
             return 0;
         }
         return RuleMatcher.ruleDelay(rules, pkg, text, desc, id);
+    }
+
+    @Override
+    int tapX(Rect bounds, String id, CharSequence text, CharSequence desc) {
+        // 校园 7.3.30 的「4S | 跳过」共用一个节点，整块中心在分隔线上。
+        if (COUNTDOWN.equals(id)
+                && bounds.width() >= 2 * bounds.height()
+                && splitSkip(text != null && text.length() > 0 ? text : desc)) {
+            return bounds.centerX() + bounds.width() / 4;
+        }
+        return bounds.centerX();
+    }
+
+    private static boolean splitSkip(CharSequence label) {
+        if (!RuleMatcher.strong(label)) return false;
+        String value = label.toString();
+        return value.indexOf('|') > 0 && value.endsWith("跳过");
     }
 
     static boolean isCloseId(String id) {

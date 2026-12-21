@@ -8,13 +8,15 @@
 
 | 需求 | 先读 | 入口 | 回归 |
 |---|---|---|---|
-| 漏跳、重复点击、误记账 | [开屏](docs/contracts/splash.md) | ClearScreenService.openSplash → SplashController.Run → SplashSession | SplashControllerTest、ScannerTest |
+| 漏跳、重复点击、误记账 | [开屏](docs/contracts/splash.md) | ClearScreenService.openSplash → SplashController.Run → SplashScanner.recheck → SplashSession.observe | SplashControllerTest、ScannerTest |
 | 跨包误返回、摇动、支付 | [跳转](docs/contracts/jump.md) | WindowTracker.onState → BlockEngine.onWindowSwitch → JumpCoordinator.start | WindowTest、BlockEngineTest、BehaviorTest、JumpCoordinatorTest |
 | 熄屏、热启动、重复补扫 | [解锁](docs/contracts/unlock.md) | ScreenReceiver → UnlockController → probeForeground | WindowTest、SplashControllerTest |
 | 校园悬浮广告、白名单隔离 | [校园](docs/contracts/campus.md) | SplashPolicy.forPackage → CampusAdPolicy.matchDelay | ScannerTest、SplashControllerTest |
-| 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleStore → SplashScanner → RuleMatcher | BehaviorTest、ScannerTest |
-| 统计、截图、通知、导出 | [存储](docs/contracts/storage.md) | StatsRecorder → StatsDb → StatsActivity，ShotCapture → TestLogActivity → ShotLoader | StorageTest、控制器回归及真机核账 |
-| 编译、安装、真机、守护 | [测试](docs/contracts/testing.md) | install-apk.ps1、KeepAliveService、BootReceiver、AccessibilityUtil | 工程自检、构建、设备日志 |
+| 校园微动、站内广告页与后续外跳 | [校园](docs/contracts/campus.md)、[跳转](docs/contracts/jump.md) | CampusGuard → WindowTracker.campusWindow / onState → JumpCoordinator | WindowTest、JumpCoordinatorTest、BlockEngineTest |
+| 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleInput → RuleStore → SplashScanner → RuleMatcher | RuleInputTest、RuleStoreTest、BehaviorTest、ScannerTest |
+| 统计、通知、导出 | [存储](docs/contracts/storage.md) | MainActivity / StatsActivity → PageQuery → StatsDb.summary / snapshot，StatsRecorder → StatsCsv.write | PageQueryTest、StorageTest、真机核账 |
+| 截图、日志、列表复用 | [存储](docs/contracts/storage.md) | ShotCapture → ShotFiles，TestLogActivity → ShotLoader / RowLoader，StatsActivity → AppLabel | ShotFilesTest、StorageTest、控制器回归 |
+| 编译、安装、真机、守护 | [测试](docs/contracts/testing.md) | install-apk.ps1、ServiceBinding、KeepAliveService、BootReceiver、AccessibilityUtil | ServiceBindingTest、工程自检、构建、设备日志 |
 
 界面入口为 MainActivity 和 [布局目录](app/src/main/res/layout/)。权限在 [Manifest](app/src/main/AndroidManifest.xml) 和 [无障碍配置](app/src/main/res/xml/accessibility_config.xml)，版本以 [app/build.gradle](app/build.gradle) 为准。
 

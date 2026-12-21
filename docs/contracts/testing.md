@@ -10,5 +10,6 @@
 
 ## 无障碍服务重绑
 
-- ClearScreenService 在主线程登记当前实例，主界面通过 isConnected() 查询。解绑和销毁只清理自己的任务，旧实例后到的回调不能清除新实例的连接或触发新操作。
+- ClearScreenService 在主线程通过 ServiceBinding 登记实例。MainActivity 在 onResume 订阅并立即读取状态，onPause 取消订阅。解绑和销毁只清理自己的任务，旧实例回调不能清除新连接或触发新操作。[ServiceBindingTest](../../tools/ServiceBindingTest.java) 覆盖首页先打开、延迟连接、旧实例解绑和页面暂停。
+- 部分 ROM 运行 uiautomator dump 时会暂时断开再重连无障碍服务。以工具退出后的 Bound services、连接日志和首页实际显示交叉核对。避免仅因抓树期间出现“等待服务连接”就改动系统设置。
 - 解绑后的 8 秒告警检查独立于旧服务任务队列。真机覆盖安装后检查服务绑定、主界面运行状态与日志，确认重绑成功时没有误报。

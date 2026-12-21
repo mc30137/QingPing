@@ -12,7 +12,6 @@
         android:layout_width="64dp"
         android:layout_height="96dp"
         android:background="@drawable/bg_input"
-        android:clipToOutline="true"
         android:contentDescription="@string/shot_description"
         android:scaleType="centerCrop" />
 

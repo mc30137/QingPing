@@ -13,7 +13,6 @@
         android:id="@+id/tv_rule_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="规则"
         android:textColor="@color/text"
         android:textSize="14sp"
         android:textStyle="bold" />
@@ -29,7 +28,6 @@
         android:paddingTop="4dp"
         android:paddingEnd="8dp"
         android:paddingBottom="4dp"
-        android:text="说明"
         android:textColor="@color/sub"
         android:textSize="12sp" />
 </LinearLayout>

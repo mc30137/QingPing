@@ -23,6 +23,33 @@ public final class ScannerTest {
         checks++;
     }
 
+    private static void campusCountdown() {
+        String pkg = Rule.SPECIAL_PKG;
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+        root.pkg = b.pkg = pkg;
+        root.children.add(b);
+        b.id = pkg + ":id/tev_countdown";
+        b.text = "4S | 跳过";
+        b.x = 50;
+        b.y = 120;
+        b.w = 200;
+        b.h = 80;
+        SplashScanner s = scanner(new SplashSession(pkg, 1000, true));
+        SplashScanner.Target hit = s.find(root, 1200);
+        check(hit.x == 200 && hit.y == 160 && !hit.coordinate, "只点分隔线右侧跳过文字");
+        check(scanner(new SplashSession(pkg, 1000, false)).find(root, 1200).x == 150,
+                "关闭校园增强后点控件中心");
+        b.text = "3S|跳过";
+        b.x += 10;
+        check(s.verify(root, hit).x == 210, "派发前按新位置复核跳过文字");
+        b.text = "跳过 | 3S";
+        check(s.find(root, 1300).x == 160, "倒序按钮不偏移");
+        b.text = "3S | 跳过";
+        b.id += "_other";
+        check(s.find(root, 1400).x == 160, "相似 ID 不偏移");
+    }
+
     private static void campus() {
         String pkg = BlockEngine.SPECIAL_PKG;
         SplashSession session = new SplashSession(pkg, 1000, true);
@@ -212,6 +239,108 @@ public final class ScannerTest {
         check(normal.recheck(root, 1800, skip) == SplashScanner.Presence.ABSENT, "确认状态不串轮次");
     }
 
+    private static void sharedSelectors() {
+        for (String id : new String[]{APP + ":id/dismiss_button", null}) {
+            SplashScanner sc = new SplashScanner(new SplashSession(APP, 1000, false), Arrays.asList(
+                    new Rule(APP, Rule.TYPE_TEXT, "dismiss 8", 8000, false),
+                    new Rule(APP, Rule.TYPE_TEXT, "dismiss 3", 3000, false)), 1000, 2000, () -> 0L);
+            AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+            AccessibilityNodeInfo late = new AccessibilityNodeInfo();
+            AccessibilityNodeInfo early = new AccessibilityNodeInfo();
+            late.id = early.id = id;
+            late.w = late.h = early.w = early.h = 60;
+            late.text = "dismiss 8";
+            early.text = "dismiss 3";
+            root.children.add(late);
+            root.children.add(early);
+            check(sc.find(root, 3100) == null && sc.find(root, 3999) == null, "共享条件不能提前执行 " + id);
+            early.x = 500;
+            SplashScanner.Target first = sc.find(root, 4000);
+            check(first != null && first.x == 530 && root.reads == 2, "共享条件按最早延迟重新查询 " + id);
+            root.children.remove(early);
+            check(sc.find(root, 8999) == null && sc.find(root, 9000) != null && root.reads == 2,
+                    "共享条件的后续延迟保留 " + id);
+        }
+
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+        b.w = b.h = 60;
+        b.text = "跳过引导";
+        root.children.add(b);
+        SplashScanner quick = new SplashScanner(new SplashSession(APP, 1000, false), Arrays.asList(
+                new Rule(APP, Rule.TYPE_TEXT, "跳过引导", 5000, false),
+                new Rule(APP, Rule.TYPE_XY, "10,10", 100, false)), 1000, 2000, () -> 0L);
+        check(quick.find(root, 1500) == null, "延迟文字优先于手工坐标");
+        root.children.clear();
+        check(quick.find(root, 2000) == null, "文字暂时消失，延迟期间不能改点坐标");
+        check(quick.find(root, 6000).coordinate && quick.queries() == 3,
+                "到期查过的常用文字不再重复查询");
+
+        b.text = "";
+        b.id = APP + ":id/dismiss";
+        root.children.add(b);
+        long[] clock = {0};
+        SplashScanner slow = new SplashScanner(new SplashSession(APP, 1000, false),
+                Arrays.asList(new Rule(APP, Rule.TYPE_ID, "dismiss", 3000, false)),
+                1000, 2000, () -> clock[0]);
+        root.reads = 0;
+        check(slow.find(root, 3200) == null && root.reads == 1, "采样发现延迟 ID");
+        root.onQuery = () -> clock[0] += SplashScanner.SCAN_NS;
+        for (int i = 0; i < 3; i++) {
+            check(slow.find(root, 4000 + 500 * i) == null && slow.queries() == 1 && slow.incomplete(),
+                    "慢查询时每轮只查一个条件 " + i);
+        }
+        b.x = 200;
+        SplashScanner.Target due = slow.find(root, 5500);
+        check(due != null && due.x == 230 && slow.queries() == 1 && root.reads == 1,
+                "常用关键词每轮用尽预算也要轮到到期 ID");
+    }
+
+    private static void changedIdentity() {
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo button = new AccessibilityNodeInfo();
+        button.w = button.h = 60;
+        button.text = "Skip 3";
+        root.children.add(button);
+        SplashScanner sc = scanner(new SplashSession(APP, 1000, false));
+        SplashScanner.Target text = sc.find(root, 1100);
+        button.id = APP + ":id/count_down";
+        check(sc.verify(root, text) == null && sc.recheck(root, 1400, text) == SplashScanner.Presence.UNKNOWN,
+                "突然新增 ID 的按钮不能继承点击");
+        SplashScanner.Target original = sc.find(root, 1700);
+        button.id = APP + ":id/new_button";
+        button.text = "Skip 2";
+        button.w = 900;
+        check(sc.recheck(root, 2000, original) == SplashScanner.Presence.UNKNOWN, "新 ID 尺寸不安全仍有跳过文字");
+        button.w = 60;
+        button.y = 100;
+        check(sc.recheck(root, 2200, original) == SplashScanner.Presence.MOVED, "改 ID 又移动不能算消失");
+        AccessibilityNodeInfo exact = new AccessibilityNodeInfo();
+        exact.w = exact.h = 60;
+        exact.text = "Skip 1";
+        root.children.add(exact);
+        check(sc.recheck(root, 2400, text) == SplashScanner.Presence.PRESENT, "前一候选变化不遮挡后面的原按钮");
+        root.children.clear();
+        check(sc.recheck(root, 2600, original) == SplashScanner.Presence.ABSENT, "复检状态不跨轮次");
+    }
+
+    private static void coordinateBudget() {
+        for (int step : new int[]{0, 1, 3, 4}) {
+            AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+            long[] clock = {0};
+            SplashScanner sc = new SplashScanner(new SplashSession(APP, 1000, false),
+                    RULES, 1000, 2000, () -> clock[0]);
+            SplashScanner.Target image = sc.find(root, 3100);
+            int[] calls = {0};
+            if (step == 0) clock[0] = SplashScanner.SCAN_NS;
+            root.onQuery = () -> {
+                if (++calls[0] == step) clock[0] += SplashScanner.SCAN_NS;
+            };
+            check(sc.safeCoordinate(root, image) == (step > 3) && calls[0] == Math.min(step, 3)
+                    && sc.incomplete() == (step <= 3), "派发前复查超时不追加查询、不点坐标 " + step);
+        }
+    }
+
     private static void budget() {
         SplashSession s = new SplashSession(APP, 1000, false);
         check(s.beginScan(1000) && !s.beginScan(1119) && s.beginScan(1120), "开屏首段节流");
@@ -250,8 +379,12 @@ public final class ScannerTest {
 
     public static void main(String[] args) {
         isolation();
+        changedIdentity();
+        coordinateBudget();
+        sharedSelectors();
         budget();
         regression117();
+        campusCountdown();
         campus();
         SplashSession session = new SplashSession(APP, 1000, false);
         AccessibilityNodeInfo root = new AccessibilityNodeInfo();

@@ -41,7 +41,9 @@ public final class JumpCoordinatorTest {
         final List<String> confirmed = new ArrayList<>();
         AccessibilityNodeInfo root;
         boolean canAct = true;
+        boolean special = true;
         boolean stillActiveOk = true;
+        Runnable duringShot, duringCheck;
         int backCalls;
 
         Rig() {
@@ -88,6 +90,11 @@ public final class JumpCoordinatorTest {
         }
 
         @Override
+        public boolean isSpecial(String pkg) {
+            return special && BlockEngine.SPECIAL_PKG.equals(pkg);
+        }
+
+        @Override
         public boolean canActJump() {
             return canAct && !windows.protectedWindow();
         }
@@ -104,12 +111,14 @@ public final class JumpCoordinatorTest {
 
         @Override
         public boolean stillActive(String pkg, int windowId) {
+            if (duringCheck != null) duringCheck.run();
             return stillActiveOk && root != null && pkg.equals(root.pkg) && root.windowId == windowId;
         }
 
         @Override
-        public String testShot(String pkg) {
-            return "shot-" + pkg;
+        public ShotFiles.Request testShot(String pkg) {
+            if (duringShot != null) duringShot.run();
+            return new ShotFiles().request("shot-" + pkg);
         }
 
         @Override
@@ -119,8 +128,8 @@ public final class JumpCoordinatorTest {
         }
 
         @Override
-        public void onJumpConfirmed(String from, String target, String reason, String shot, long now) {
-            confirmed.add(from + "->" + target + ":" + shot);
+        public void onJumpConfirmed(String from, String target, String reason, ShotFiles.Request shot, long now) {
+            confirmed.add(from + "->" + target + ":" + shot.pkg);
         }
     }
 
@@ -239,6 +248,83 @@ public final class JumpCoordinatorTest {
         check(retry != null && retry.action == BLOCK, "未派发过的超时允许后续再次拦截");
     }
 
+    private static void missingAfterBack() {
+        Rig r = new Rig();
+        r.setRoot(TARGET);
+        r.onState(TARGET, "AdActivity");
+        r.setRoot(null);
+        r.tasks.advance(BlockEngine.BLOCK_COOLDOWN_MS);
+        check(r.backCalls == 1 && r.confirmed.isEmpty() && r.tasks.size() == 0, "BACK 后窗口丢失，超时停止");
+        check(r.windows.jumpState().isAbandoned(APP, TARGET), "BACK 后空根超时也要放弃本次目标");
+        r.tasks.advance(1600);
+        r.setRoot(TARGET);
+        r.tasks.advance(4000);
+        check(!r.windows.onWindowsChanged(TARGET, "DetailActivity", r.tasks.now(), null),
+                "开屏防护结束后层级事件仍不能给放弃目标补开扫描");
+        WindowTracker.Change recovery = r.onState(TARGET, "DetailActivity");
+        check(recovery != null && recovery.action == KEEP && r.backCalls == 1, "冷却后不重拦已放弃目标");
+    }
+
+    private static void dispatchBoundary() {
+        for (int i = 0; i < 3; i++) {
+            Rig r = new Rig();
+            r.setRoot(TARGET);
+            Runnable slow = () -> r.tasks.block(BlockEngine.BLOCK_COOLDOWN_MS);
+            if (i == 0) r.duringShot = slow;
+            if (i == 1) r.duringCheck = slow;
+            if (i == 2) r.duringCheck = () -> r.canAct = false;
+            r.onState(TARGET, "AdActivity");
+            check(r.backCalls == 0 && !r.coordinator.isActive() && r.tasks.size() == 0,
+                    "截屏或复核期间超时、关闭开关不派发 BACK " + i);
+            check(!r.windows.jumpState().isAbandoned(APP, TARGET)
+                    && !r.windows.jumpState().inCooldown(APP, r.tasks.now()), "未执行不进放弃或冷却 " + i);
+        }
+
+        Rig prior = new Rig();
+        prior.setRoot(null);
+        prior.onState(TARGET, "AdActivity");
+        prior.onState(TARGET, "AdActivity");
+        prior.setRoot(TARGET);
+        prior.tasks.advance(600);
+        check(prior.backCalls == 1, "首次派发前的重复事件不能触发第二次 BACK");
+        prior.onState(TARGET, "DetailActivity");
+        prior.tasks.advance(75);
+        check(prior.backCalls == 2, "派发后真实残留窗口允许一次补救");
+
+        Rig replaced = new Rig();
+        replaced.setRoot(TARGET);
+        replaced.duringShot = () -> {
+            replaced.duringShot = null;
+            replaced.setRoot(null);
+            replaced.coordinator.start(APP, THIRD, "replacement", replaced.tasks.now());
+        };
+        replaced.onState(TARGET, "AdActivity");
+        check(replaced.backCalls == 0 && replaced.coordinator.isActive() && replaced.tasks.size() == 1,
+                "旧回调不能取消替换后的目标");
+        replaced.setRoot(THIRD);
+        replaced.tasks.advance(75);
+        check(replaced.backCalls == 1 && replaced.tasks.size() == 1, "新任务正常派发并保持单一轮询");
+    }
+
+    private static void transientSystemUi() {
+        Rig r = new Rig();
+        r.setRoot(TARGET);
+        r.onState(TARGET, "AdActivity");
+        r.setRoot("com.android.systemui", "NotificationShade", 2);
+        r.tasks.advance(450);
+        check(r.coordinator.isActive() && r.backCalls == 1 && r.confirmed.isEmpty(),
+                "前台短暂系统浮层只等待");
+        r.setRoot(APP);
+        r.tasks.advance(75);
+        check(r.confirmed.size() == 1 && !r.coordinator.isActive(), "浮层消失后仅来源包确认");
+
+        Rig auth = new Rig();
+        auth.setRoot("com.android.systemui", "BiometricPrompt", 3);
+        auth.onState(TARGET, "AdActivity");
+        check(!auth.coordinator.isActive() && auth.backCalls == 0 && auth.tasks.size() == 0,
+                "系统授权弹窗不能按瞬时浮层等待");
+    }
+
     private static void userInterventionAndAutoEcho() {
         Rig r = new Rig();
         r.setRoot(TARGET);
@@ -331,11 +417,179 @@ public final class JumpCoordinatorTest {
         check(APP.equals(rShake.windows.currentPkg()), "lastPkg 保持 APP");
     }
 
+    private static void campusLanding() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        Rig r = new Rig();
+        r.setRoot(sport, "android.widget.FrameLayout", 10);
+        r.coordinator.startLanding(11, r.tasks.now());
+        r.tasks.advance(150);
+        check(r.backCalls == 0, "同包旧首页不能收到广告页返回");
+        r.setRoot(sport, "android.widget.FrameLayout", 11);
+        r.tasks.advance(75);
+        check(r.backCalls == 1 && r.confirmed.isEmpty(), "同包仅对事件对应的窗口返回");
+        r.coordinator.onWindowState(sport, CampusGuard.LANDING, 11, r.tasks.now());
+        r.tasks.advance(700);
+        check(r.backCalls == 1 && r.confirmed.isEmpty(), "同包广告页未消失不能重试或记账");
+        r.setRoot(sport, "android.widget.FrameLayout", 10);
+        r.tasks.advance(150);
+        check(r.confirmed.isEmpty(), "仅窗口 ID 变化不足以确认校园主页");
+        r.coordinator.onWindowState(sport, CampusGuard.HOME, 10, r.tasks.now());
+        check(r.confirmed.size() == 1 && !r.coordinator.isActive() && r.tasks.size() == 0,
+                "首页类名与活动窗口同时吻合，确认站内返回一次");
+        check(!r.windows.jumpState().inCooldown(sport, r.tasks.now()), "站内返回不干扰紧随的跨包拦截");
+        r.setRoot(sport, "View", 11);
+        r.coordinator.startLanding(11, r.tasks.now());
+        check(r.backCalls == 1 && !r.coordinator.isActive(), "已按过返回的广告窗口不能重复执行");
+
+        Rig chooser = new Rig();
+        chooser.setRoot(sport, "View", 70);
+        chooser.coordinator.startLanding(70, chooser.tasks.now());
+        chooser.tasks.advance(150);
+        chooser.setRoot("com.miui.securitycore", "android.widget.FrameLayout", 72);
+        chooser.coordinator.onWindowState(sport, CampusGuard.HOME, 71, chooser.tasks.now());
+        check(chooser.backCalls == 1 && chooser.confirmed.isEmpty() && !chooser.coordinator.isActive(),
+                "真实分身选择器盖住首页，不追加返回、不虚报成功");
+        check(chooser.windows.onState("com.miui.securitycore", "com.miui.xspace.ui.activity.XSpaceResolveActivity",
+                chooser.tasks.now(), null, SETTINGS).action == IGNORE, "选择器不成为来源");
+
+        Rig covered = new Rig();
+        covered.setRoot(AUTH, "GrantPermissionsActivity", 23);
+        covered.coordinator.startLanding(22, covered.tasks.now());
+        check(covered.backCalls == 0 && !covered.coordinator.isActive(), "权限页覆盖时取消操作");
+        covered.setRoot(sport, "View", 22);
+        covered.coordinator.startLanding(22, covered.tasks.now());
+        check(covered.backCalls == 1, "权限页离开后重新收到确切广告事件，仍可首次返回");
+        covered.coordinator.onWindowState(sport, "android.widget.FrameLayout", 22, covered.tasks.now());
+        check(covered.coordinator.isActive(), "同一窗口内部控件事件保持返回确认");
+        covered.userClick(sport);
+        check(!covered.coordinator.isActive() && covered.confirmed.isEmpty()
+                && !covered.windows.jumpState().isAbandoned(sport, sport), "站内用户点击停止监控");
+
+        for (int i = 0; i < 8; i++) {
+            Rig x = new Rig();
+            x.setRoot(sport, "android.widget.FrameLayout", 15);
+            if (i == 0) x.special = false;
+            if (i == 1) x.root.focused = true;
+            if (i == 2) x.duringCheck = () -> x.special = false;
+            if (i == 3) x.setRoot(AUTH, "GrantPermissionsActivity", 15);
+            if (i == 4) x.setRoot(sport, "WalletPay", 15);
+            if (i == 5) x.duringShot = () -> x.setRoot(sport, "Home", 17);
+            if (i == 6) x.setRoot(HOME, "Launcher", 15);
+            if (i == 7) x.coordinator.startLanding(-1, x.tasks.now());
+            else x.coordinator.startLanding(15, x.tasks.now());
+            x.tasks.advance(1600);
+            check(x.backCalls == 0 && x.confirmed.isEmpty() && x.tasks.size() == 0,
+                    "站内拦截边界保护 " + i);
+        }
+        Rig timed = new Rig();
+        timed.setRoot(sport, "View", 27);
+        timed.coordinator.startLanding(27, timed.tasks.now());
+        timed.tasks.advance(1600);
+        check(timed.backCalls == 1 && timed.confirmed.isEmpty() && timed.tasks.size() == 0
+                && !timed.windows.jumpState().isAbandoned(sport, sport), "站内返回超时无残留、无跨包污染");
+    }
+
+    private static void campusSequence() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        Rig r = new Rig();
+        r.onState(HOME, "Launcher");
+        check(r.windows.campusWindow(sport, CampusGuard.LANDING, 100, r.tasks.now(), SETTINGS)
+                == WindowTracker.CampusWindow.NORMAL, "未进入校园前不抢先拦截");
+        r.onState(sport, CampusGuard.SPLASH);
+        r.tasks.advance(3000);
+        check(r.windows.campus.recordMotion(r.tasks.now()), "广告页捕获微动");
+        r.windows.onAutoClick(sport, r.tasks.now());
+        r.windows.campusAdInteraction(r.tasks.now());
+        r.tasks.advance(90);
+        r.onState(sport, CampusGuard.HOME);
+        r.tasks.advance(2100);
+        check(r.windows.campusWindow(sport, CampusGuard.RELAY, 102, r.tasks.now(), SETTINGS)
+                == WindowTracker.CampusWindow.RELAY && sport.equals(r.windows.currentPkg())
+                && r.backCalls == 0, "广告中转层不能接收返回或改来源");
+        r.windows.protect("com.miui.securitycenter");
+        r.tasks.advance(180);
+        check(r.windows.campusWindow(sport, CampusGuard.LANDING, 103, r.tasks.now(), SETTINGS)
+                == WindowTracker.CampusWindow.NORMAL, "系统启动确认框期间不拦截");
+        r.windows.protect(null);
+        for (WindowTracker.Options off : new WindowTracker.Options[]{
+                new WindowTracker.Options(false, false, true, true),
+                new WindowTracker.Options(true, false, true, false)}) {
+            check(r.windows.campusWindow(sport, CampusGuard.LANDING, 103, r.tasks.now(), off)
+                    == WindowTracker.CampusWindow.NORMAL, "跳转开关和白名单隔离站内广告页");
+        }
+        check(r.windows.campusWindow(sport, CampusGuard.LANDING, 103, r.tasks.now(), SETTINGS)
+                == WindowTracker.CampusWindow.LANDING, "广告页实际到达后拦截");
+        r.setRoot(sport, "View", 103);
+        r.coordinator.startLanding(103, r.tasks.now());
+        r.tasks.advance(150);
+        r.setRoot(sport, "View", 101);
+        r.coordinator.onWindowState(sport, CampusGuard.HOME, 101, r.tasks.now());
+        check(r.confirmed.size() == 1 && r.backCalls == 1, "真实主页窗口确认一次站内返回");
+        r.tasks.advance(200);
+        r.setRoot(TARGET);
+        WindowTracker.Change block = r.windows.onState(TARGET, "Detail", r.tasks.now(), null, SETTINGS);
+        check(block.action == BLOCK && sport.equals(block.from), "连续外跳仍保留校园来源");
+        r.coordinator.start(block.from, TARGET, block.decision.reason, r.tasks.now(),
+                r.windows.campusRetry(TARGET, r.tasks.now(), true));
+        r.tasks.advance(700);
+        r.setRoot(sport, "View", 101);
+        r.tasks.advance(150);
+        check(r.confirmed.size() == 2 && r.backCalls == 3 && r.tasks.size() == 0,
+                "第一次跨包返回无效，补救后确认且无残留");
+    }
+
+    private static void campusRetained() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        Rig r = new Rig();
+        r.setRoot(TARGET);
+        r.coordinator.start(sport, TARGET, "校园", r.tasks.now(), true);
+        r.tasks.advance(600);
+        check(r.backCalls == 1, "校园落地页等待首次返回生效");
+        r.tasks.advance(75);
+        check(r.backCalls == 2, "同一广告窗口持续停留时补救一次");
+        r.tasks.advance(400);
+        r.setRoot(sport);
+        r.tasks.advance(75);
+        check(r.backCalls == 2 && r.confirmed.size() == 1, "校园两次返回只确认一次");
+        for (int i = 0; i < 7; i++) {
+            Rig x = new Rig();
+            String target = i == 1 ? "com.eg.android.AlipayGphone" : TARGET;
+            x.setRoot(target);
+            x.coordinator.start(i == 0 ? APP : sport, target, "校园", x.tasks.now(), i != 2);
+            x.tasks.advance(300);
+            if (i == 3) x.userClick(target);
+            if (i == 4) x.special = false;
+            if (i == 5) x.root.focused = true;
+            if (i == 6) x.setRoot(AUTH);
+            x.tasks.advance(1500);
+            check(x.backCalls == 1 && x.confirmed.isEmpty() && x.tasks.size() == 0,
+                    "非校园、非广告、普通模式、人工、开关、输入或授权不补按 " + i);
+        }
+        Rig transientRoot = new Rig();
+        transientRoot.setRoot(TARGET);
+        transientRoot.coordinator.start(sport, TARGET, "校园", transientRoot.tasks.now(), true);
+        transientRoot.tasks.advance(525);
+        transientRoot.setRoot(null);
+        transientRoot.tasks.advance(75);
+        transientRoot.setRoot(TARGET);
+        transientRoot.tasks.advance(300);
+        check(transientRoot.backCalls == 1, "根窗口不可读打断持续停留");
+        transientRoot.setRoot(sport);
+        transientRoot.tasks.advance(75);
+        check(transientRoot.confirmed.size() == 1, "原返回生效无需补按");
+    }
+
     public static void main(String[] args) {
+        campusLanding();
+        campusSequence();
+        campusRetained();
         delayedRootAndConfirm();
         firstBackFailSecondSuccess();
         twiceBackFailRecovery();
         timeoutWithSentAndNullRoot();
+        missingAfterBack();
+        dispatchBoundary();
+        transientSystemUi();
         userInterventionAndAutoEcho();
         launcherSystemUiAndInterruptions();
         System.out.println("JumpCoordinatorTest passed: " + checks);

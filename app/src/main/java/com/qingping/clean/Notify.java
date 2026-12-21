@@ -42,13 +42,15 @@ public final class Notify {
         return PendingIntent.getActivity(c, 1, i, flags);
     }
 
-    public static Notification guard(Context c) {
+    // 首次进入前台不能等 SQLite 建库或升级，tick 随后异步补齐累计值。
+    static Notification guard(Context c, StatsDb.Summary summary) {
         ensureChannels(c);
-        int[] t = StatsDb.get(c).totals();
+        String content = summary == null ? c.getString(R.string.guard_starting)
+                : c.getString(R.string.guard_summary, summary.skips, summary.jumps);
         Notification.Builder b = new Notification.Builder(c, CH_GUARD);
         b.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("清屏正在守护")
-                .setContentText("已跳过 " + t[0] + " 次开屏广告 · 拦截跳转 " + t[1] + " 次")
+                .setContentText(content)
                 .setContentIntent(contentIntent(c))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -56,11 +58,11 @@ public final class Notify {
         return b.build();
     }
 
-    public static void refreshGuard(Context c) {
+    static void refreshGuard(Context c, StatsDb.Summary summary) {
         try {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             if (nm != null) {
-                nm.notify(ID_GUARD, guard(c));
+                nm.notify(ID_GUARD, guard(c, summary));
             }
         } catch (Throwable ignored) {
             // 用户拒绝通知权限时不显示，但服务仍然运行

@@ -1,5 +1,6 @@
 package com.qingping.clean;
 
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.Arrays;
@@ -28,6 +29,10 @@ class SplashPolicy {
     long matchDelay(List<Rule> rules, String pkg, AccessibilityNodeInfo node, float top) {
         return RuleMatcher.earliestDelay(rules, pkg, top, node.getText(), node.getContentDescription(),
                 node.getViewIdResourceName());
+    }
+
+    int tapX(Rect bounds, String id, CharSequence text, CharSequence desc) {
+        return bounds.centerX();
     }
 
     long scanInterval(long age) {

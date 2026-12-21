@@ -110,14 +110,14 @@ public final class BehaviorTest {
         JumpController j = new JumpController(APP, TARGET, "", 1000);
         check(j.observe(1000, null) == JumpController.Step.WAIT, "无窗口不返回");
         check(j.observe(1100, TARGET) == JumpController.Step.BACK, "目标已确认");
-        j.dispatched(false);
+        j.dispatched(1100, false);
         check(j.observe(1300, null) == JumpController.Step.WAIT, "未知窗口禁止重试");
         check(j.observe(1400, TARGET) == JumpController.Step.BACK, "允许一次重试");
-        j.dispatched(false);
+        j.dispatched(1400, false);
         check(j.observe(1500, APP) == JumpController.Step.CANCEL, "两次失败");
         j = new JumpController(APP, TARGET, "", 1000);
         j.observe(1000, TARGET);
-        j.dispatched(true);
+        j.dispatched(1000, true);
         check(j.observe(1500, TARGET) == JumpController.Step.WAIT, "无残余事件不重复返回");
         check(j.observe(1600, APP) == JumpController.Step.CONFIRM, "确认来源");
         check(j.observe(1700, APP) == JumpController.Step.CANCEL, "只计一次返回");

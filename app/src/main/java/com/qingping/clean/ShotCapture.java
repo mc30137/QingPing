@@ -11,10 +11,9 @@ import android.util.Log;
 import android.view.Display;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,7 +26,7 @@ import java.util.concurrent.Executors;
  */
 public final class ShotCapture {
     private static final String TAG = "QingPing";
-    private static final int MAX_KEEP = 60;
+    private static final ShotFiles FILES = new ShotFiles();
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
 
     private final Context app;
@@ -51,118 +50,80 @@ public final class ShotCapture {
         return new File(base, "qingping");
     }
 
-    /** 先算出确定性路径：截屏回调是异步的，但记账那一刻就要把路径写进明细。 */
-    public String prepare(String pkg) {
-        File d = dirOf(app);
-        if (d == null) {
-            return null;
-        }
-        if (!d.exists() && !d.mkdirs()) {
-            return null;
-        }
-        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
-                .format(new Date());
-        String safe = pkg == null ? "unknown" : pkg.replaceAll("[^A-Za-z0-9._-]", "_");
-        return new File(d, "QP_" + stamp + "_" + safe + ".jpg").getAbsolutePath();
+    // 无障碍手势派发前只申请系统截屏，目录查询、建目录和压缩均在后台。
+    ShotFiles.Request capture(String pkg) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
+        ShotFiles.Request request = FILES.request(pkg);
+        captureApi30(request);
+        return request;
     }
 
-    public void capture(final String path) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || path == null) {
-            return;
+    static String pathOf(Context app, ShotFiles.Request request) {
+        if (!FILES.active(request)) return null;
+        try {
+            File file = FILES.resolve(dirOf(app), request);
+            return file == null ? null : file.getAbsolutePath();
+        } catch (RuntimeException e) {
+            // 存储不可用不能阻止成功动作记账。
+            Log.w(TAG, "SHOT path unavailable", e);
+            return null;
         }
-        captureApi30(path);
+    }
+
+    static CompletableFuture<Integer> clearAll(Context app) {
+        FILES.invalidate();
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return FILES.clear(dirOf(app));
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, EXEC);
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.R)
-    private void captureApi30(final String path) {
+    private void captureApi30(ShotFiles.Request request) {
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, EXEC,
                     new AccessibilityService.TakeScreenshotCallback() {
                         @Override
                         public void onSuccess(AccessibilityService.ScreenshotResult screenshot) {
-                            HardwareBuffer hb = screenshot.getHardwareBuffer();
-                            Bitmap hw = null;
-                            Bitmap bmp = null;
-                            try {
-                                ColorSpace cs = screenshot.getColorSpace();
-                                hw = Bitmap.wrapHardwareBuffer(hb, cs);
-                                if (hw == null) {
-                                    return;
-                                }
-                                // hardware bitmap 不能直接 compress，必须复制成普通 ARGB_8888
-                                bmp = hw.copy(Bitmap.Config.ARGB_8888, false);
-                                FileOutputStream out = new FileOutputStream(path);
-                                try {
-                                    bmp.compress(Bitmap.CompressFormat.JPEG, 78, out);
-                                    out.flush();
-                                } finally {
-                                    out.close();
-                                }
-                                Log.d(TAG, "SHOT saved " + path);
-                                trim();
-                            } catch (Throwable t) {
-                                Log.w(TAG, "SHOT save failed", t);
-                            } finally {
-                                if (bmp != null) {
-                                    bmp.recycle();
-                                }
-                                if (hw != null) {
-                                    hw.recycle();
-                                }
-                                if (hb != null) {
-                                    hb.close();
-                                }
+                            try (HardwareBuffer buffer = screenshot.getHardwareBuffer()) {
+                                if (!FILES.active(request)) return;
+                                save(request, buffer, screenshot.getColorSpace());
+                            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                                Log.w(TAG, "SHOT save failed", e);
                             }
                         }
 
                         @Override
                         public void onFailure(int errorCode) {
-                            // ERROR_TAKE_SCREENSHOT_SECURE_WINDOW=2：银行/支付类窗口禁止截屏
-                            Log.w(TAG, "SHOT failed code=" + errorCode + " path=" + path);
+                            Log.w(TAG, "SHOT failed code=" + errorCode);
                         }
                     });
-        } catch (Throwable t) {
-            Log.w(TAG, "SHOT takeScreenshot failed", t);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "SHOT takeScreenshot failed", e);
         }
     }
 
-    /** 只保留最近 MAX_KEEP 张，避免测试模式长期开启占满存储。 */
-    private void trim() {
-        File d = dirOf(app);
-        if (d == null) {
-            return;
-        }
-        File[] files = d.listFiles();
-        if (files == null || files.length <= MAX_KEEP) {
-            return;
-        }
-        java.util.Arrays.sort(files, new java.util.Comparator<File>() {
-            @Override
-            public int compare(File a, File b) {
-                return a.getName().compareTo(b.getName());
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private void save(ShotFiles.Request request, HardwareBuffer buffer, ColorSpace color)
+            throws IOException {
+        Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, color);
+        if (hardware == null) return;
+        try {
+            Bitmap image = hardware.copy(Bitmap.Config.ARGB_8888, false);
+            if (image == null) return;
+            try {
+                if (FILES.save(dirOf(app), request,
+                        stream -> image.compress(Bitmap.CompressFormat.JPEG, 78, stream))) {
+                    Log.d(TAG, "SHOT saved");
+                }
+            } finally {
+                image.recycle();
             }
-        });
-        for (int i = 0; i < files.length - MAX_KEEP; i++) {
-            //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+        } finally {
+            hardware.recycle();
         }
-    }
-
-    public static int clearAll(Context c) {
-        File d = dirOf(c);
-        if (d == null) {
-            return 0;
-        }
-        File[] files = d.listFiles();
-        if (files == null) {
-            return 0;
-        }
-        int n = 0;
-        for (File f : files) {
-            if (f.isFile() && f.delete()) {
-                n++;
-            }
-        }
-        return n;
     }
 }

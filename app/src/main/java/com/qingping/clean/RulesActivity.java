@@ -17,8 +17,6 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 public class RulesActivity extends Activity implements AdapterView.OnItemLongClickListener {
     private EditText etPkg;
@@ -66,70 +64,51 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
     }
 
     private void addRule() {
-        String pkg = etPkg.getText().toString().trim();
-        String value = etValue.getText().toString().trim();
-        if (pkg.isEmpty()) {
-            pkg = Rule.ANY;
-        }
-        int type = spType.getSelectedItemPosition();
-        if (!Rule.validScope(type, pkg)) {
-            toast(type == Rule.TYPE_SPECIAL_PKG ? "专属增强仅支持 " + Rule.SPECIAL_PKG
-                    : "坐标规则必须指定一个应用包名，不能留空或使用 *");
+        RuleInput input = RuleInput.parse(spType.getSelectedItemPosition(), etPkg.getText().toString(),
+                etValue.getText().toString(), etDelay.getText().toString());
+        if (input.error != null) {
+            toast(message(input));
             return;
         }
-        if (type == Rule.TYPE_SPECIAL_PKG) {
-            if (value.isEmpty()) {
-                value = "special";
-            }
-        } else if (value.isEmpty()) {
-            toast("请填写规则内容");
-            return;
-        }
-        if (type == Rule.TYPE_XY || type == Rule.TYPE_IMG_AD_XY) {
-            int[] xy = Rule.parseXy(value);
-            if (xy == null) {
-                toast("坐标格式应为 x,y，例如 980,180");
-                return;
-            }
-            if (type == Rule.TYPE_IMG_AD_XY
-                    && (xy[0] < 0 || xy[0] > 1000 || xy[1] < 0 || xy[1] > 1000)) {
-                toast("图片广告坐标用 0–1000 的千分比，例如 906,67");
-                return;
-            }
-        }
-        if (type == Rule.TYPE_TEXT) {
-            try {
-                Pattern.compile(value);
-            } catch (PatternSyntaxException e) {
-                toast("正则表达式不合法：" + e.getDescription());
-                return;
-            }
-        }
-        long delay = 0;
-        try {
-            delay = Long.parseLong(etDelay.getText().toString().trim());
-        } catch (NumberFormatException ignored) {
-        }
-        if (delay < 0 || delay > 10000) {
-            toast("延迟请填 0 到 10000 之间的毫秒数");
-            return;
-        }
-        Rule r = new Rule(pkg, type, value, delay, false);
-        RuleStore.add(this, r);
+        RuleStore.add(this, input.rule);
         etValue.setText("");
-        toast("规则已添加");
+        toast(getString(R.string.rule_added));
         refresh();
+    }
+
+    private String message(RuleInput input) {
+        switch (input.error) {
+            case SPECIAL: return getString(R.string.rule_error_special, Rule.SPECIAL_PKG);
+            case SCOPE: return getString(R.string.rule_error_scope);
+            case EMPTY: return getString(R.string.rule_error_empty);
+            case XY: return getString(R.string.rule_error_xy);
+            case PERCENT: return getString(R.string.rule_error_percent);
+            case REGEX: return getString(R.string.rule_error_regex, input.detail);
+            case DELAY: return getString(R.string.rule_error_delay);
+            default: return getString(R.string.rule_error_type);
+        }
+    }
+
+    private String typeName(int type) {
+        switch (type) {
+            case Rule.TYPE_TEXT: return getString(R.string.rule_text);
+            case Rule.TYPE_ID: return getString(R.string.rule_id);
+            case Rule.TYPE_XY: return getString(R.string.rule_xy);
+            case Rule.TYPE_IMG_AD_XY: return getString(R.string.rule_image);
+            case Rule.TYPE_SPECIAL_PKG: return getString(R.string.rule_special);
+            default: return getString(R.string.rule_unknown);
+        }
     }
 
     private void confirmReset() {
         new AlertDialog.Builder(this)
-                .setTitle("清空自定义规则")
-                .setMessage("内置规则会保留，仅删除你自己添加的规则。继续吗？")
-                .setPositiveButton("清空", (d, w) -> {
+                .setTitle(R.string.rule_reset)
+                .setMessage(R.string.rule_reset_message)
+                .setPositiveButton(R.string.action_clear, (d, w) -> {
                     RuleStore.clear(this);
                     refresh();
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
@@ -137,17 +116,17 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
     public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
         final Rule r = shown.get(position);
         if (r.builtin) {
-            toast("内置规则不可删除，可添加自己的规则覆盖不到的场景");
+            toast(getString(R.string.rule_builtin_locked));
             return true;
         }
         new AlertDialog.Builder(this)
-                .setTitle("删除规则")
-                .setMessage(r.typeName() + " · " + r.pkg + "\n" + r.value)
-                .setPositiveButton("删除", (d, w) -> {
+                .setTitle(R.string.rule_delete)
+                .setMessage(getString(R.string.rule_delete_message, typeName(r.type), r.pkg, r.value))
+                .setPositiveButton(R.string.action_delete, (d, w) -> {
                     RuleStore.remove(this, r.id);
                     refresh();
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
         return true;
     }
@@ -180,11 +159,16 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
                         .inflate(R.layout.item_rule, parent, false);
             }
             Rule r = shown.get(position);
+            String origin = getString(r.builtin ? R.string.rule_builtin : R.string.rule_custom);
             ((TextView) v.findViewById(R.id.tv_rule_title))
-                    .setText((r.builtin ? "内置 · " : "自定义 · ") + r.typeName() + " · " + r.pkg);
-            String extra = !Rule.validScope(r.type, r.pkg) ? "    已停用（包名不符合限制）"
-                    : r.delayMs > 0 ? "    延迟 " + r.delayMs + "ms" : "";
-            ((TextView) v.findViewById(R.id.tv_rule_desc)).setText(r.value + extra);
+                    .setText(getString(R.string.rule_title, origin, typeName(r.type), r.pkg));
+            String description = r.value;
+            if (!Rule.validScope(r.type, r.pkg)) {
+                description = getString(R.string.rule_disabled, r.value);
+            } else if (r.delayMs > 0) {
+                description = getString(R.string.rule_delay, r.value, r.delayMs);
+            }
+            ((TextView) v.findViewById(R.id.tv_rule_desc)).setText(description);
             return v;
         }
     }

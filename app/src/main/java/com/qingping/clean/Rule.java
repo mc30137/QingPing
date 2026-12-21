@@ -4,7 +4,7 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /** 一条拦截规则。内置规则由代码提供，自定义规则由用户添加并保存在本机。 */
-public class Rule {
+public final class Rule {
     public static final int TYPE_TEXT = 0;   // 控件文字 / contentDescription 正则
     public static final int TYPE_ID = 1;     // 控件 resource-id 片段（小写包含）
     public static final int TYPE_XY = 2;     // 屏幕绝对坐标点击（用户手动配置）
@@ -12,25 +12,26 @@ public class Rule {
     public static final int TYPE_SPECIAL_PKG = 4; // 应用专属增强：仅对该包名启用宽松识别与严格跳转拦截
     public static final String ANY = "*";
 
-    public long id;
-    public String pkg = ANY;
-    public int type = TYPE_TEXT;
-    public String value = "";
-    public long delayMs = 0;
-    public boolean builtin = false;
+    public final long id;
+    public final String pkg;
+    public final int type;
+    public final String value;
+    public final long delayMs;
+    public final boolean builtin;
 
     private transient Pattern pattern;
 
-    public Rule() {
+    public Rule(String pkg, int type, String value, long delayMs, boolean builtin) {
+        this((pkg + "/" + type + "/" + value).hashCode(), pkg, type, value, delayMs, builtin);
     }
 
-    public Rule(String pkg, int type, String value, long delayMs, boolean builtin) {
+    Rule(long id, String pkg, int type, String value, long delayMs, boolean builtin) {
+        this.id = id;
         this.pkg = pkg;
         this.type = type;
         this.value = value;
         this.delayMs = delayMs;
         this.builtin = builtin;
-        this.id = (pkg + "/" + type + "/" + value).hashCode();
     }
 
     public boolean matchesPkg(String target) {
@@ -53,21 +54,6 @@ public class Rule {
             }
         }
         return pattern;
-    }
-
-    public String typeName() {
-        switch (type) {
-            case TYPE_ID:
-                return "控件 ID";
-            case TYPE_XY:
-                return "坐标点击";
-            case TYPE_IMG_AD_XY:
-                return "图片广告坐标";
-            case TYPE_SPECIAL_PKG:
-                return "应用专属增强";
-            default:
-                return "文字规则";
-        }
     }
 
     static final String SPECIAL_PKG = BlockEngine.SPECIAL_PKG;

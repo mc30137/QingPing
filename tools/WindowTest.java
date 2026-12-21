@@ -3,6 +3,7 @@ package com.qingping.clean;
 import java.util.TreeMap;
 
 import static com.qingping.clean.WindowTracker.Action.*;
+import static com.qingping.clean.WindowTracker.CampusWindow.*;
 import static com.qingping.clean.WindowTracker.Probe.*;
 
 public final class WindowTest {
@@ -97,6 +98,70 @@ public final class WindowTest {
         w.campusAdInteraction(11000);
         check(state(w, "com.example.other", 20000).action == START, "交互过期不滥拦");
         check(!w.campusTarget(TARGET), "离开校园后不影响其他包");
+    }
+
+    private static void campusRedirects() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        String promo = "com.example.promo";
+        WindowTracker w = new WindowTracker();
+        state(w, sport, 1000);
+        check(CampusGuard.lightMotion(true, 0.6) && !CampusGuard.lightMotion(true, 0.2)
+                && CampusGuard.lightMotion(false, 11.4) && !CampusGuard.lightMotion(false, 9.8),
+                "校园能识别小幅扭动，平放无信号");
+        check(!w.campus.recordMotion(999) && w.campus.recordMotion(12000), "仅采纳开屏期间微动");
+        check(!w.jumpState().hasActiveShake(sport, 12000), "微动不写入通用摇动记录");
+        check(state(w, promo, 15000).action == BLOCK, "微动后延迟跨包跳转");
+        check(!w.campus.recordMotion(15000) && !w.campus.afterMotion(16001, true),
+                "微动不能自我续期");
+        check(state(w, promo, 16001).action != BLOCK, "微动过期不拦普通包");
+        check(!w.campus.watching(16002, true), "离开校园清除微动");
+        w = new WindowTracker();
+        state(w, sport, 1000);
+        w.campusAdInteraction(5000);
+        check(w.campusRetry(TARGET, 11000, true) && !w.campusRetry(AUTH, 11000, true),
+                "校园广告有界补救只对商业目标生效");
+        check(state(w, promo, 11000).action == BLOCK, "跳过六秒后的广告冷启动");
+        check(w.campusWindow(sport, CampusGuard.LANDING + "Other", 8, 11000, SETTINGS) == NORMAL
+                && w.campusWindow(sport + ".other", CampusGuard.LANDING, 8, 11000, SETTINGS) == NORMAL
+                && w.campusWindow(sport, CampusGuard.LANDING, -1, 11000, SETTINGS) == IGNORE_LANDING,
+                "透明层、近似类名、近似包名、无窗口均不触发站内返回");
+        check(w.campusWindow(sport, CampusGuard.LANDING, 8, 11000, SETTINGS) == LANDING, "识别指定校园广告页");
+        check(w.campusWindow(sport, CampusGuard.LANDING, 10, 14000, SETTINGS) == IGNORE_LANDING,
+                "过期不拦站内网页");
+        w.onAutoClick(sport, 15000);
+        w.campusAdInteraction(15000);
+        check(!w.onUserClick(sport, 15100) && w.campus.watching(15200, true), "自身手势回声不终止保护");
+        check(w.onUserClick(sport, 15700) && !w.campus.watching(15800, true)
+                && !w.campus.recordMotion(15800), "普通功能点击结束微动和延迟保护");
+        check(w.onUserClick(sport, 18000, true) && w.campus.recordMotion(19000), "新的广告交互重新生效");
+        w.campus.clear();
+        check(w.campusWindow(sport, CampusGuard.LANDING, 9, 19000, SETTINGS) == IGNORE_LANDING,
+                "熄屏或移除白名单清空保护");
+        check(CampusGuard.systemRelay("com.miui.systemAdSolution", "com.miui.app.deeplink.DeepLinkActivity")
+                && !CampusGuard.systemRelay(sport, "com.miui.app.deeplink.DeepLinkActivity"),
+                "系统广告深链中转要求包名和类名同时符合");
+        w.onState(sport, CampusGuard.SPLASH, 20000, null, SETTINGS);
+        check(w.campus.watching(20010, true), "同包再次开屏重新保护");
+        check(!w.campus.recordMotion(33000), "平常使用校园不采纳轻微移动");
+        WindowTracker caller = new WindowTracker();
+        state(caller, promo, 1000);
+        state(caller, sport, 3000);
+        caller.campusAdInteraction(6000);
+        check(state(caller, promo, 12000).action != BLOCK, "扩展防护不能拦截回原调用方");
+        for (int i = 0; i < 10; i++) {
+            w = new WindowTracker();
+            state(w, sport, 1000);
+            if (i == 0) w.campus.recordMotion(11000);
+            else w.campusAdInteraction(6000);
+            if (i == 1) w.onUserClick(sport, 12500);
+            if (i == 2) w.jumpState().markAbandoned(sport, promo, 12500);
+            if (i == 3) w.jumpState().markBackAttempt(sport, 12500);
+            if (i == 4) w.campus.clear();
+            String to = i == 5 ? AUTH : i == 6 ? "com.tencent.mm" : promo;
+            WindowTracker.Options options = new WindowTracker.Options(i != 7, false, i != 0, i != 8);
+            check(w.onState(to, i == 9 ? "WalletPay" : "Main", 13000, null, options).action != BLOCK,
+                    "延迟外跳保护不能绕过开关、人工、放弃、冷却、授权或支付 " + i);
+        }
     }
 
     private static void isolation() {
@@ -202,6 +267,7 @@ public final class WindowTest {
     public static void main(String[] args) {
         windows();
         campus();
+        campusRedirects();
         isolation();
         unlock();
         System.out.println("WindowTest passed: " + checks);

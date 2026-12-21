@@ -10,10 +10,14 @@ import android.os.Looper;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** 在独立的 app_process 中运行，所有文件定向到本次测试的临时目录。 */
 public final class StorageTest {
@@ -51,11 +55,16 @@ public final class StorageTest {
         }
     }
 
+    private static boolean matches(StatsDb.Summary summary, int skips, int jumps, int apps, int today) {
+        return summary.skips == skips && summary.jumps == jumps
+                && summary.apps == apps && summary.today == today;
+    }
+
     private static void migration(StatsDb stats, File path, int version, boolean partial) {
         seed(path, version, partial);
         check(stats.getWritableDatabase().getVersion() == 3, "数据库版本");
-        check(stats.todayTotal() == 2, "只回填今日区间");
-        check(Arrays.equals(stats.totals(), new int[]{700, 5, 1}), "保留旧汇总");
+        check(stats.summary().today == 2, "只回填今日区间");
+        check(matches(stats.summary(), 700, 5, 1, 2), "保留旧汇总");
         check(stats.allEvents().size() == 4, "保留旧明细");
         if (version == 2) {
             check("skip".equals(stats.allEvents().get(0).how), "保留方式");
@@ -63,56 +72,116 @@ public final class StorageTest {
         }
         stats.record("old", 2, "jump", null, START + 1, ZONE);
         stats.close();
-        check(stats.todayTotal() == 3 && stats.totals()[1] == 6, "重开不重复回填");
+        check(stats.summary().today == 3 && stats.summary().jumps == 6, "重开不重复回填");
         stats.close();
         SQLiteDatabase.deleteDatabase(path);
     }
 
     private static void counters(StatsDb stats) {
-        check(stats.todayTotal() == 0, "新库");
+        check(stats.summary().today == 0, "新库");
         SQLiteDatabase db = stats.getWritableDatabase();
         for (int i = 0; i < 501; i++) {
             stats.record("test", StatsDb.TYPE_SKIP, null, null, START + i, ZONE);
         }
         stats.record("other", StatsDb.TYPE_JUMP, "jump", "test.jpg", END - 1, ZONE);
         stats.record("late", StatsDb.TYPE_SKIP, null, null, START - 1, ZONE);
-        check(stats.todayTotal() == 502, "跨午夜及超过 500 条后计数");
+        check(stats.summary().today == 502, "跨午夜及超过 500 条后计数");
         List<StatsDb.Event> events = stats.allEvents();
         check(events.size() == 500 && events.get(498).atMs == START + 3
                         && events.get(499).atMs == START - 1,
                 "按插入顺序保留最近 500 条");
-        int[] totals = {502, 1, 3};
-        check(Arrays.equals(stats.totals(), totals), "跳过与跳转累计");
+        StatsDb.Snapshot count = stats.snapshot(true);
+        check(matches(count.summary, 502, 1, 3, 502)
+                && count.rows.size() == 3, "列表和汇总一致");
+        check("test".equals(count.rows.get(0).pkg)
+                && "other".equals(stats.snapshot(false).rows.get(0).pkg), "次数与时间排序");
+        check(matches(stats.summary(), 502, 1, 3, 502), "跳过与跳转累计");
         check(stats.shotLogs().size() == 1, "截图写入");
         stats.clearShots();
-        check(stats.shotLogs().isEmpty() && stats.todayTotal() == 502
-                && Arrays.equals(stats.totals(), totals), "清截图保留统计");
+        check(stats.shotLogs().isEmpty() && stats.summary().today == 502
+                && matches(stats.summary(), 502, 1, 3, 502), "清截图保留统计");
         db.execSQL("CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON events "
                 + "BEGIN SELECT RAISE(ABORT,'expected test failure'); END");
         stats.record("failed", 2, null, null, START, ZONE);
-        check(stats.todayTotal() == 502 && Arrays.equals(stats.totals(), totals)
+        check(stats.summary().today == 502 && matches(stats.summary(), 502, 1, 3, 502)
                 && stats.allEvents().size() == 500, "插入失败回滚两类汇总");
         db.execSQL("CREATE TEMP TRIGGER fail_clear BEFORE DELETE ON events "
                 + "BEGIN SELECT RAISE(ABORT,'expected test failure'); END");
-        check(!stats.clear() && stats.todayTotal() == 502 && Arrays.equals(stats.totals(), totals),
+        check(!stats.clear() && stats.summary().today == 502 && matches(stats.summary(), 502, 1, 3, 502),
                 "清空失败回滚");
         db.execSQL("DROP TRIGGER fail_clear");
-        check(stats.clear() && stats.todayTotal() == 0 && stats.allEvents().isEmpty()
-                && stats.queryAll(false).isEmpty()
+        check(stats.clear() && stats.summary().today == 0 && stats.allEvents().isEmpty()
+                && stats.snapshot(false).rows.isEmpty()
                 && DatabaseUtils.queryNumEntries(db, "daily_stats") == 0, "清空全部统计");
         stats.close();
     }
 
-    private static void images(File dir) throws Exception {
+    private static List<StatsDb.ShotLog> longList(StatsDb stats, File dir) {
+        String existing = new File(dir, "sample.jpg").getPath();
+        String missing = new File(dir, "missing.jpg").getPath();
+        for (int i = 0; i < 105; i++) {
+            stats.record("row" + i, StatsDb.TYPE_SKIP, null,
+                    i % 2 == 0 ? existing : missing, START, ZONE);
+        }
+        List<StatsDb.ShotLog> logs = stats.shotLogs();
+        check(logs.size() == 100 && logs.get(0).pkg.equals("row104")
+                && logs.get(99).pkg.equals("row5"), "同毫秒日志按 ID 倒序，限制 100 条");
+        check(stats.allEvents().get(0).pkg.equals("row104"), "CSV 同毫秒顺序一致");
+        check(matches(stats.summary(), 105, 0, 105, 105), "首页汇总不受日志上限影响");
+        stats.close();
+        return logs;
+    }
+
+    private static void reuse(ShotLoader loader, List<StatsDb.ShotLog> logs, Runnable done)
+            throws InterruptedException {
+        Object[] rows = new Object[7];
+        Arrays.setAll(rows, i -> new Object());
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        loader.submit(rows[0], false, () -> {
+            started.countDown();
+            try {
+                if (!release.await(3, TimeUnit.SECONDS)) throw new AssertionError("模拟读取超时");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            return "old";
+        }, stale -> { throw new AssertionError("已经开始的旧任务覆盖复用行"); });
+        check(started.await(3, TimeUnit.SECONDS), "后台任务已开始");
+        int[] returned = {0};
+        for (int i = 0; i < logs.size(); i++) {
+            int position = i;
+            loader.load(rows[i % rows.length], logs.get(i).shot, false, image -> {
+                check(position >= logs.size() - rows.length, "只更新仍在显示的行");
+                check((image != null) == (position % 2 == 0), "有图和缺图不串行");
+                if (++returned[0] == rows.length) done.run();
+            });
+        }
+        Object recycled = new Object();
+        loader.load(recycled, logs.get(0).shot, false, image -> {
+            throw new AssertionError("回收后仍显示图片");
+        });
+        loader.cancel(recycled);
+        release.countDown();
+    }
+
+    private static void images(File dir, List<StatsDb.ShotLog> logs) throws Exception {
         File file = new File(dir, "sample.jpg");
         try (FileOutputStream out = new FileOutputStream(file)) {
             Bitmap source = Bitmap.createBitmap(128, 256, Bitmap.Config.ARGB_8888);
             check(source.compress(Bitmap.CompressFormat.JPEG, 90, out), "生成测试图");
         }
         ShotLoader loader = new ShotLoader();
+        reuse(loader, logs, () -> {
+            loader.reset();
+            preview(loader, file);
+        });
+    }
+
+    private static void preview(ShotLoader loader, File file) {
         Object row = new Object();
         String path = file.getPath();
-        String missing = new File(dir, "missing.jpg").getPath();
+        String missing = new File(file.getParentFile(), "missing.jpg").getPath();
         loader.load(row, path, false, image -> { throw new AssertionError("刷新后回填"); });
         loader.reset();
         loader.load(row, missing, false, image -> { throw new AssertionError("复用后回填"); });
@@ -134,6 +203,32 @@ public final class StorageTest {
         });
     }
 
+    private static void csv(File dir) throws Exception {
+        StatsDb.Event skip = new StatsDb.Event("one", StatsDb.TYPE_SKIP, 0, null);
+        StatsDb.Event jump = new StatsDb.Event("two", StatsDb.TYPE_JUMP, 0, "a,\nb");
+        List<StatsDb.Event> events = Arrays.asList(skip, jump);
+        File out = StatsCsv.write(dir, events, pkg -> "名,\"称");
+        byte[] original = Files.readAllBytes(out.toPath());
+        String content = new String(original, StandardCharsets.UTF_8);
+        String header = "\uFEFF时间,应用,包名,类型,方式\n";
+        check(content.startsWith(header), "CSV 编码及表头");
+        check(content.contains("\"名,\"\"称\",\"one\",\"跳过开屏\",\"\"\n")
+                && content.endsWith("\"two\",\"拦截跳转\",\"a,\nb\"\n"), "CSV 转义和空字段");
+        try {
+            StatsCsv.write(dir, events, pkg -> {
+                if ("two".equals(pkg)) throw new IllegalStateException("expected");
+                return pkg;
+            });
+            throw new AssertionError("未触发导出失败");
+        } catch (IllegalStateException expected) {
+            check(Arrays.equals(original, Files.readAllBytes(out.toPath())), "导出失败保留旧文件");
+            check(!new File(dir, "qingping_stats.csv.tmp").exists(), "清理未完成的 CSV");
+        }
+        StatsCsv.write(dir, java.util.Collections.emptyList(), pkg -> pkg);
+        check(header.equals(new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8)),
+                "空明细替换旧文件");
+    }
+
     public static void main(String[] args) throws Exception {
         Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> {
             failure.printStackTrace(System.err);
@@ -146,16 +241,19 @@ public final class StorageTest {
             @Override public Context getApplicationContext() { return this; }
             @Override public File getDatabasePath(String name) { return path; }
         });
+        checks += RuleStoreTest.run();
         migration(stats, path, 1, false);
         migration(stats, path, 2, false);
         migration(stats, path, 2, true);
         counters(stats);
-        System.out.println("SQLite passed: " + checks);
+        csv(dir);
+        List<StatsDb.ShotLog> logs = longList(stats, dir);
+        System.out.println("Storage and rules passed: " + checks);
         Looper.prepareMainLooper();
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             throw new AssertionError("图片解码超时");
         }, 10000);
-        images(dir);
+        images(dir, logs);
         Looper.loop();
     }
 }

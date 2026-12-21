@@ -10,4 +10,23 @@
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/sub</item>
     </style>
+    <style name="ActionButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/bg_badge</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="ActionButton.Primary">
+        <item name="android:background">@drawable/bg_btn</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="ActionButton.Warning">
+        <item name="android:background">@drawable/bg_btn_warn</item>
+        <item name="android:textColor">@color/warn</item>
+    </style>
 </resources>

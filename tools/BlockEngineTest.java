@@ -150,6 +150,14 @@ public class BlockEngineTest {
         assertEquals("用例9a: 系统权限弹窗识别", true, auth1);
         assertEquals("用例9b: 谷歌服务授权弹窗识别", true, auth2);
         assertEquals("用例9c: 普通应用界面不识别为授权弹窗", false, auth3);
+        String chooser = "com.miui.securitycore";
+        assertEquals("小米分身选择器作为系统窗口保护", true, BlockEngine.isAuthPrompt(
+                chooser, "com.miui.xspace.ui.activity.XSpaceResolveActivity"));
+        assertEquals("小米分身选择器的普通根控件同样保护", false,
+                BlockEngine.canAct(chooser, chooser, "android.widget.FrameLayout"));
+        assertEquals("校园增强不能返回小米分身选择器", false, BlockEngine.onWindowSwitch(
+                BlockEngine.SPECIAL_PKG, chooser, 127, now, true, true, true, true, true).block);
+        assertEquals("系统深链层不接收返回", true, BlockEngine.isExcluded("com.miui.systemAdSolution"));
 
         // 用例 10: 包级隔离 - 用户点击、自动点击、摇一摇、冷却与放弃状态不跨包污染
         state = resetState();

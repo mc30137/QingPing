@@ -22,6 +22,8 @@ public final class Handler {
     private long sequence;
 
     public long now() { return now; }
+    // 模拟同步系统调用占用主线程，期间不运行已到期的回调。
+    public void block(long delta) { now += delta; }
     public int size() { return tasks.size(); }
     public boolean post(Runnable task) { return postDelayed(task, 0); }
 
@@ -41,9 +43,9 @@ public final class Handler {
                 throw new AssertionError("疑似回调无限循环");
             }
             Task task = tasks.remove();
-            now = task.at;
+            now = Math.max(now, task.at);
             task.action.run();
         }
-        now = end;
+        now = Math.max(now, end);
     }
 }

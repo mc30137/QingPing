@@ -46,6 +46,7 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 | `ClearScreenService.java` | Android 事件入口、窗口协调、手势与返回执行、统计入口 |
 | `SplashController.java` | 每次开屏的轮询、手势派发前复核、回调隔离、消失确认与取消 |
 | `SplashPolicy.java` / `CampusAdPolicy.java` | 通用与运动世界校园的查询条件、关闭控件上下文、限频和长驻参数 |
+| `CampusGuard.java` | 运动世界校园前台期间的广告和微动记录、已核实的广告页与来源页类名 |
 | `WindowTracker.java` | 跨包状态、开屏防护、层级变化和解锁开窗判定 |
 | `ScreenReceiver.java` / `UnlockController.java` | 屏幕广播、熄屏计时、解锁探测与去重 |
 | `SplashSession.java` / `SplashScanner.java` | 每次开屏的状态和确认、快速查询与受限兜底遍历 |
@@ -70,11 +71,11 @@ powershell -ExecutionPolicy Bypass -File .\install-apk.ps1
 
 4. **扫描优先用系统侧查询，不要回到逐节点 `getChild()` 两遍递归。** 实测 146 节点一遍递归要 1.5–2.4 秒（v1.7 的慢就是这么来的）。现行：`findFocus` 探输入框 + `findAccessibilityNodeInfosByText` 找文字 + 每开屏最多一次 120 节点兜底遍历（推迟到 2 秒后）。命中那次的 `cost=` 应在几十毫秒。
 
-5. **点击必须用 `dispatchGesture` 真实触摸。** 腾讯广告 SDK 的跳过按钮对 `ACTION_CLICK` 返回 true 却不响应；必须点节点 bounds 中心。
+5. **点击必须用 `dispatchGesture` 真实触摸。** 腾讯广告 SDK 的跳过按钮对 `ACTION_CLICK` 返回 true 却不响应；必须点节点 bounds 中心。唯一例外是用户确认的校园白名单 `tev_countdown` 横向「倒计时 | 跳过」组合控件，点右半「跳过」文字区域中心，详见[校园契约](docs/contracts/campus.md)。
 
 6. **统计必须等「跳过」节点从控件树消失才记账。** 把「手势派发成功」当成功是假阳性（数字涨、广告还在）。
 
-7. **系统权限授权窗口全程豁免。** `BlockEngine.isAuthPrompt()` + `EXCLUDED` 双保险：不扫描、不点击、不返回、不改状态机。用户的「仅本次允许获取位置」必须能手动勾选。
+7. **系统权限授权窗口全程豁免。** `BlockEngine.isAuthPrompt()` + `EXCLUDED` 双保险：不扫描、不点击、不返回、不改状态机。用户的「仅本次允许获取位置」必须能手动勾选。用户指定小米应用分身选择器也留给本人处理，即使由校园广告唤起也不能代选或取消。
 
 8. **熄屏解锁链路靠屏幕广播。** 熄屏→解锁回到原 App 不发任何窗口事件，只能靠 `SCREEN_OFF/SCREEN_ON/USER_PRESENT` 补开扫描窗口；阈值 20 秒、多次探测、同次解锁去重。不要删掉 `unlockFallback`（部分 ROM 不发 `USER_PRESENT`）。
 

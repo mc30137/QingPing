@@ -1,6 +1,7 @@
 package com.qingping.clean;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -33,54 +34,33 @@ public final class RuleStore {
         return list;
     }
 
-    /**
-     * 首次运行写入一条「白名单式」默认规则，只针对百度网盘的自绘圆环跳过按钮。
-     * 写成自定义规则而不是内置规则，是为了让用户在「管理拦截规则」里能看见、能删除；
-     * 标记位保证只写一次，删掉后不会自己长回来。
-     */
-    public static void ensureDefaultImageAdRule(Context c) {
-        if (Prefs.bool(c, Prefs.K_DEFAULT_IMG_RULE, false)) {
-            return;
-        }
+    /** 规则和各自的一次性标记同批提交。已删除的默认规则不能随下次启动恢复。 */
+    static void ensureDefaults(Context c) {
+        boolean image = !Prefs.bool(c, Prefs.K_DEFAULT_IMG_RULE, false);
+        boolean special = !Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false);
+        if (!image && !special) return;
         List<Rule> list = custom(c);
-        boolean exists = false;
-        for (Rule r : list) {
-            if (r.type == Rule.TYPE_IMG_AD_XY && "com.baidu.netdisk".equals(r.pkg)) {
-                exists = true;
-                break;
-            }
+        SharedPreferences.Editor editor = Prefs.sp(c).edit();
+        if (addDefaults(list, image, special)) {
+            editor.putString(Prefs.K_RULES, encode(list));
         }
-        if (!exists) {
-            // 906,67 为千分比，对应右上角跳过圆环的常见位置；900ms 等广告素材渲染完，
-            // 避免把「启动白屏」误判成纯图片广告而浪费唯一一次点击
-            list.add(new Rule("com.baidu.netdisk", Rule.TYPE_IMG_AD_XY, "906,67", 900, false));
-            save(c, list);
-        }
-        Prefs.setBool(c, Prefs.K_DEFAULT_IMG_RULE, true);
+        editor.putBoolean(Prefs.K_DEFAULT_IMG_RULE, true)
+                .putBoolean(Prefs.K_DEFAULT_SPECIAL_RULE, true).apply();
     }
 
-    /** 运动世界校园：广告形态多变，默认给它一条可删除的「应用专属增强」白名单规则。 */
-    public static final String SPECIAL_PKG_DEFAULT =
-            Rule.SPECIAL_PKG;
-
-    public static void ensureDefaultSpecialRule(Context c) {
-        if (Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false)) {
-            return;
+    private static boolean addDefaults(List<Rule> rules, boolean image, boolean special) {
+        for (Rule r : rules) {
+            if (r.type == Rule.TYPE_IMG_AD_XY && "com.baidu.netdisk".equals(r.pkg)) image = false;
+            if (r.type == Rule.TYPE_SPECIAL_PKG && Rule.SPECIAL_PKG.equals(r.pkg)) special = false;
         }
-        List<Rule> list = custom(c);
-        boolean exists = false;
-        for (Rule r : list) {
-            if (r.type == Rule.TYPE_SPECIAL_PKG && SPECIAL_PKG_DEFAULT.equals(r.pkg)) {
-                exists = true;
-                break;
-            }
+        if (image) {
+            // 千分比，延迟 900ms 避开启动白屏。
+            rules.add(new Rule("com.baidu.netdisk", Rule.TYPE_IMG_AD_XY, "906,67", 900, false));
         }
-        if (!exists) {
-            list.add(new Rule(SPECIAL_PKG_DEFAULT, Rule.TYPE_SPECIAL_PKG,
-                    "special", 0, false));
-            save(c, list);
+        if (special) {
+            rules.add(new Rule(Rule.SPECIAL_PKG, Rule.TYPE_SPECIAL_PKG, "special", 0, false));
         }
-        Prefs.setBool(c, Prefs.K_DEFAULT_SPECIAL_RULE, true);
+        return image || special;
     }
 
     /** 当前启用「专属增强」的包名集合；只对白名单内的应用放宽规则。 */
@@ -122,10 +102,12 @@ public final class RuleStore {
 
     public static void add(Context c, Rule r) {
         List<Rule> list = custom(c);
-        r.id = System.currentTimeMillis();
-        r.builtin = false;
-        list.add(r);
-        save(c, list);
+        long id = System.currentTimeMillis();
+        Set<Long> used = new HashSet<>();
+        for (Rule existing : list) used.add(existing.id);
+        while (used.contains(id)) id++;
+        list.add(new Rule(id, r.pkg, r.type, r.value, r.delayMs, false));
+        Prefs.setStr(c, Prefs.K_RULES, encode(list));
     }
 
     public static void remove(Context c, long id) {
@@ -135,14 +117,14 @@ public final class RuleStore {
                 list.remove(i);
             }
         }
-        save(c, list);
+        Prefs.setStr(c, Prefs.K_RULES, encode(list));
     }
 
     public static void clear(Context c) {
         Prefs.setStr(c, Prefs.K_RULES, "[]");
     }
 
-    private static void save(Context c, List<Rule> list) {
+    private static String encode(List<Rule> list) {
         JSONArray arr = new JSONArray();
         for (Rule r : list) {
             try {
@@ -150,7 +132,7 @@ public final class RuleStore {
             } catch (Exception ignored) {
             }
         }
-        Prefs.setStr(c, Prefs.K_RULES, arr.toString());
+        return arr.toString();
     }
 
     private static JSONObject toJson(Rule r) throws JSONException {
@@ -164,13 +146,8 @@ public final class RuleStore {
     }
 
     private static Rule fromJson(JSONObject o) {
-        Rule r = new Rule();
-        r.id = o.optLong("id", System.nanoTime());
-        r.pkg = o.optString("pkg", Rule.ANY);
-        r.type = o.optInt("type", Rule.TYPE_TEXT);
-        r.value = o.optString("value", "");
-        r.delayMs = o.optLong("delay", 0);
-        r.builtin = false;
-        return r;
+        return new Rule(o.optLong("id", System.nanoTime()), o.optString("pkg", Rule.ANY),
+                o.optInt("type", Rule.TYPE_TEXT), o.optString("value", ""),
+                o.optLong("delay", 0), false);
     }
 }
