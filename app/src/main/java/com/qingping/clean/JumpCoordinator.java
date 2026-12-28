@@ -152,7 +152,7 @@ final class JumpCoordinator {
                 }
                 active.setRepeatWindow(window);
             }
-            active.targetEvent(true);
+            active.targetEvent(true, window);
             return true;
         }
         if (active.from.equals(pkg)) {
@@ -272,10 +272,18 @@ final class JumpCoordinator {
     }
 
     private void dispatch(JumpController current, int windowId) {
+        if (expire(current, clock.getAsLong())) return;
+        // 截屏是测试模式下的独立副作用；不得在焦点复核前申请。
+        if (!verified(current, current.target, windowId)) {
+            if (active == current) cancel();
+            return;
+        }
+        if (expire(current, clock.getAsLong())) return;
         if (current.shot == null) {
             current.shot = host.testShot(current.from);
         }
         if (expire(current, clock.getAsLong())) return;
+        // 截屏申请可阻塞或触发窗口变化；BACK 前仍需最后复核。
         if (!verified(current, current.target, windowId)) {
             if (active == current) cancel();
             return;

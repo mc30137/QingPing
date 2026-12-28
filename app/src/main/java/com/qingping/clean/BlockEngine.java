@@ -144,6 +144,13 @@ public final class BlockEngine {
         return pkg != null && PAYMENT_AND_SOCIAL_PKGS.contains(pkg);
     }
 
+    private static boolean hasAuthClassMeaning(String lower) {
+        // author（作者）路径/类名本身不表示身份认证；保留 authorization /
+        // authorisation 以及其余原有 auth、oauth、authenticate 等保护。
+        return lower.contains("authoriz") || lower.contains("authoris")
+                || lower.replace("author", "").contains("auth");
+    }
+
     /** 识别微信支付/登录回调页、支付宝收银台、系统生物识别或凭据弹窗 Activity */
     public static boolean isPaymentOrAuthWindow(String pkg, CharSequence className) {
         if (className == null) {
@@ -154,7 +161,7 @@ public final class BlockEngine {
         String lower = c.toLowerCase(Locale.ROOT);
         String simple = lower.substring(lower.lastIndexOf('.') + 1);
         return simple.contains("pay") || lower.contains("signin") || lower.contains("login")
-                || lower.contains("auth") || lower.contains("cashier") || lower.contains("password")
+                || hasAuthClassMeaning(lower) || lower.contains("cashier") || lower.contains("password")
                 || lower.contains("verify") || lower.contains("biometric") || lower.contains("permission")
                 || c.contains("WXPayEntry") || c.contains("WXEntry")
                 || c.contains("WXCustomSchemeEntry") || c.contains("WXBizEntry")

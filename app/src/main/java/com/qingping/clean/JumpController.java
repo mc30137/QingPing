@@ -82,8 +82,17 @@ final class JumpController {
     }
 
     void targetEvent(boolean targetVisible) {
+        targetEvent(targetVisible, -1);
+    }
+
+    void targetEvent(boolean targetVisible, int window) {
         // 首次派发前的重复窗口事件不能作为 BACK 后仍停留在目标页的证据。
         remnant = targetVisible && sent;
+        // 已收到过换窗，即使下次轮询前又回原窗口，也不得重新授予第三次 BACK。
+        if (campusDouyin && attempts == 2 && targetVisible && window >= 0 && window != secondWindow) {
+            secondWindow = -1;
+            retainedWindow = -1;
+        }
     }
 
     Step observe(long now, String active) {

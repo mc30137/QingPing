@@ -522,7 +522,7 @@ public final class JumpCoordinatorTest {
             r.windows.protect(null);
             r.setRoot(sport, "android.widget.FrameLayout", 91);
             r.coordinator.startLanding(91, r.tasks.now());
-            check(r.backCalls == 1 && r.focusChecks == 2, "失焦取消不消耗真实站内返回机会 " + i);
+            check(r.backCalls == 1 && r.focusChecks == 3, "失焦取消不消耗真实站内返回机会；截屏前后均复核 " + i);
         }
         for (String from : new String[]{APP, sport}) {
             Rig r = new Rig();

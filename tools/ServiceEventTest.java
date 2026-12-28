@@ -535,7 +535,57 @@ public final class ServiceEventTest {
         }
     }
 
+
+    private static void auditShortWindowAndUserTakeover() {
+        for (int delay : new int[]{0, 20, 74, 75, 76}) {
+            Phone p = campus();
+            p.show(VIDEO, "AdDetail", 20);
+            p.tasks.advance(675);
+            check(p.backs == 2, "second BACK reached");
+            p.show(VIDEO, "OtherWindow", 21);
+            p.tasks.advance(delay);
+            p.show(VIDEO, "AdDetail", 20);
+            p.tasks.advance(1900);
+            check(p.backs == 2, "even transient target A-B-A must revoke third BACK " + delay);
+        }
+        for (int elapsed : new int[]{0, 1299, 1300, 1301, 2500}) {
+            Phone p = campus();
+            p.tasks.advance(0);
+            p.click(CAMPUS, 1, "user-control");
+            p.tasks.advance(elapsed);
+            p.countdown(1, 2);
+            check(p.gestures.isEmpty(), "manual takeover before readable button " + elapsed);
+        }
+        Phone p = campus();
+        p.tasks.advance(0);
+        p.click(CAMPUS, 1, "user-control");
+        p.tasks.advance(2500);
+        p.countdown(2, 2);
+        check(p.gestures.size() == 1, "new opening is not suppressed by previous manual takeover");
+
+        for (boolean focused : new boolean[]{false, true}) {
+            p = campus();
+            int[] shots = {0};
+            p.root(FISH, "AdDetail", 20);
+            p.window.focused = focused;
+            p.duringShot = () -> shots[0]++;
+            p.event(TYPE_WINDOW_STATE_CHANGED, FISH, "AdDetail", 20, null);
+            check(shots[0] == (focused ? 1 : 0), "do not request test screenshot of an unfocused window");
+            check(p.backs == (focused ? 1 : 0), "focus protects BACK");
+        }
+        for (String cls : List.of("org.example.author.ReaderActivity", "org.example.reader.ReaderActivity",
+                "org.example.reader.LoginActivity", "org.example.auth.EntryActivity",
+                "org.example.oauth2.RedirectActivity", "org.example.reader.AuthorizationActivity")) {
+            p = new Phone();
+            p.show("org.example.reader", cls, 10);
+            boolean protectedPage = !cls.endsWith("ReaderActivity");
+            check(p.tracker.protectedWindow() == protectedPage, "auth class semantics " + cls);
+            if (!protectedPage) check(p.scanner.session() != null, "normal reading page is not blocked");
+        }
+    }
+
     public static void run() {
+        auditShortWindowAndUserTakeover();
         repeatSensitiveFallthrough();
         firstCrossPackageFocusLoss();
         repeatInputDuringShot();
@@ -551,7 +601,7 @@ public final class ServiceEventTest {
         rebindDuringRepeat();
         boundaries();
         check(Log.warnings == 2, "仅两次故意注入的异常 " + Log.warnings);
-        System.out.println("ServiceEventTest passed: " + checks + " (13 scenarios + boundaries)");
+        System.out.println("ServiceEventTest passed: " + checks + " (14 scenarios + boundaries)");
     }
 }
 

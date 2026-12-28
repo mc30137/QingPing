@@ -242,7 +242,7 @@ public class ClearScreenService extends AccessibilityService
             }
         }
         if (windows.onUserClick(pkg == null ? windows.currentPkg() : pkg, now, adSource)) {
-            splash.userIntervened();
+            splash.userIntervened(pkg, event.getWindowId());
             clearCampusCheck();
             jump.onUserClick(pkg, now);
         }

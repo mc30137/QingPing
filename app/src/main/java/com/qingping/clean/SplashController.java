@@ -130,8 +130,13 @@ final class SplashController {
         handler.post(active);
     }
 
-    void userIntervened() {
-        if (campusScanning()) countdownDeadlines.replace(campusOpening, 0L);
+    void userIntervened(String pkg, int window) {
+        // 用户可以在 SDK 暂未暴露倒计时节点时就接管开屏。
+        if (BlockEngine.SPECIAL_PKG.equals(pkg) && host.isSpecial(pkg)
+                && window >= 0 && window == campusOpening
+                && (countdownDeadlines.containsKey(window) || countdownDeadlines.size() < 32)) {
+            countdownDeadlines.put(window, 0L);
+        }
         stop();
     }
 
@@ -302,7 +307,11 @@ final class SplashController {
         private void applyResult(AccessibilityNodeInfo root, long now, SplashScanner.Target hit) {
             if (current.policy == CampusAdPolicy.INSTANCE && hit != null) {
                 if (CampusAdPolicy.COUNTDOWN.equals(hit.id)) observeOpening(root.getWindowId());
-                if (redirectedOpenings.contains(root.getWindowId())) return;
+                int window = root.getWindowId();
+                if (redirectedOpenings.contains(window)
+                        || Long.valueOf(0L).equals(countdownDeadlines.get(window))
+                        || (window == campusOpening && countdownDeadlines.size() >= 32
+                            && !countdownDeadlines.containsKey(window))) return;
             }
             if (hit != null && hit.coordinate) {
                 tap(root, hit);
