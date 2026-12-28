@@ -68,6 +68,8 @@
     <string name="rule_error_percent">图片广告坐标用 0–1000 的千分比，例如 906,67</string>
     <string name="rule_error_regex">正则表达式不合法：%1$s</string>
     <string name="rule_error_delay">延迟请填 0 到 10000 之间的毫秒数</string>
+    <string name="rule_error_format">请使用单行有效文字，包名最多 255 字符，规则最多 4096 字符，延迟最多 32 字符</string>
+    <string name="rule_error_store">规则数据异常或超出容量，未修改原规则</string>
     <string name="rule_error_type">请选择规则类型</string>
     <string name="rule_text">文字规则</string>
     <string name="rule_id">控件 ID</string>

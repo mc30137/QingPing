@@ -26,14 +26,14 @@ public final class StatsDb extends SQLiteOpenHelper {
 
     static final class Row {
         final String pkg;
-        final int skip, jump, total;
+        final long skip, jump, total;
         final long lastMs;
 
         Row(Cursor row) {
             pkg = row.getString(0);
-            skip = row.getInt(1);
-            jump = row.getInt(2);
-            total = skip + jump;
+            skip = count(row.getLong(1));
+            jump = count(row.getLong(2));
+            total = Math.addExact(skip, jump);
             lastMs = row.getLong(3);
         }
     }
@@ -143,7 +143,7 @@ public final class StatsDb extends SQLiteOpenHelper {
      * @param shot 测试模式下「点击之前」的截图绝对路径，未开启时为 null
      */
     synchronized void record(String pkg, int type, String how, String shot, long now, ZoneId zone) {
-        if (pkg == null || pkg.isEmpty()) {
+        if (!validEvent(pkg, type, now)) {
             return;
         }
         try {
@@ -177,14 +177,25 @@ public final class StatsDb extends SQLiteOpenHelper {
         }
     }
 
-    static final class Summary {
-        final int skips, jumps, apps, today;
+    static boolean validEvent(String pkg, int type, long atMs) {
+        return pkg != null && !pkg.isEmpty() && (type == TYPE_SKIP || type == TYPE_JUMP)
+                && atMs >= 0 && atMs < 253402300800000L; // UTC 10000-01-01
+    }
 
-        Summary(int skips, int jumps, int apps, int today) {
-            this.skips = skips;
-            this.jumps = jumps;
+    private static long count(long value) {
+        if (value < 0) throw new IllegalStateException("统计计数为负");
+        return value;
+    }
+
+    static final class Summary {
+        final long skips, jumps, today;
+        final int apps;
+
+        Summary(long skips, long jumps, int apps, long today) {
+            this.skips = count(skips);
+            this.jumps = count(jumps);
             this.apps = apps;
-            this.today = today;
+            this.today = count(today);
         }
     }
 
@@ -192,12 +203,12 @@ public final class StatsDb extends SQLiteOpenHelper {
         final List<Row> rows;
         final Summary summary;
 
-        Snapshot(List<Row> rows, int today) {
+        Snapshot(List<Row> rows, long today) {
             this.rows = rows;
-            int skips = 0, jumps = 0;
+            long skips = 0, jumps = 0;
             for (Row row : rows) {
-                skips += row.skip;
-                jumps += row.jump;
+                skips = Math.addExact(skips, row.skip);
+                jumps = Math.addExact(jumps, row.jump);
             }
             summary = new Summary(skips, jumps, rows.size(), today);
         }
@@ -223,12 +234,12 @@ public final class StatsDb extends SQLiteOpenHelper {
                         + "COALESCE((SELECT total FROM daily_stats WHERE day = ?),0) FROM stats",
                 new String[]{Long.toString(LocalDate.now().toEpochDay())})) {
             c.moveToFirst();
-            return new Summary(c.getInt(0), c.getInt(1), c.getInt(2), c.getInt(3));
+            return new Summary(c.getLong(0), c.getLong(1), c.getInt(2), c.getLong(3));
         }
     }
 
-    private int todayTotal() {
-        return (int) DatabaseUtils.longForQuery(getReadableDatabase(),
+    private long todayTotal() {
+        return DatabaseUtils.longForQuery(getReadableDatabase(),
                 "SELECT COALESCE(SUM(total), 0) FROM daily_stats WHERE day = ?",
                 new String[]{Long.toString(LocalDate.now().toEpochDay())});
     }

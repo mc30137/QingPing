@@ -60,7 +60,7 @@ public final class ServiceBindingTest {
             package android.os;
             public class PowerManager { public boolean isInteractive() { return true; } }
             package android.app;
-            public class KeyguardManager { public boolean isKeyguardLocked() { return false; } }
+            public class KeyguardManager { public static boolean locked; public boolean isKeyguardLocked() { return locked; } }
             package android.content;
             public class Intent {}
             package android.content;

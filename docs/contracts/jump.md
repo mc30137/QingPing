@@ -4,7 +4,7 @@
 
 ## 状态归属
 
-- `ClearScreenService.onAccessibilityEvent` 拦下授权事件，窗口状态交给 `WindowTracker.onState`。只有有效状态事件能提交 `lastPkg`、`lastWindowAt`。被拦目标不得提前成为来源。
+- `ClearScreenService.onAccessibilityEvent` 拦下授权事件，窗口状态交给 `WindowTracker.onState`。跨包进入非排除应用时先核实事件窗口独占活动和输入焦点，分屏后台事件不能成为新来源。只有有效状态事件能提交 `lastPkg`、`lastWindowAt`。被拦目标不得提前成为来源。
 - `JumpState` 持有包级交互、冷却与放弃状态：`userClick`、`autoClick`、`shake`、`cooldown` 与 `abandoned(from, target)`，均带单调时间保护，提交新包时自动清理旧包交互状态。`BlockEngine.onWindowSwitch` 保持无状态纯判定。
 - `ClearScreenService` 通过 `onUserClick`、`onAutoClick`、`onShakeDetected` 写入 `JumpState`，不再使用进程级静态可变时间戳。
 - `JumpCoordinator` 负责 BACK 派发、轮询、人工介入/桌面/第三方打断取消及失败恢复：两次 BACK 失败或已派发 BACK 后超时均标记 `abandoned(from, target)` 并立即停止轮询；不凭空改写 `lastPkg`，等后续有效窗口事件恢复来源归属（且不误开开屏扫描）。
@@ -14,7 +14,7 @@
 - [校园专属](campus.md)在开屏、广告或微动防护期间跳到已知商业目标，若首次 BACK 后没有新状态事件，且同一目标窗口连续可读至少 300 ms，首次派发至少 650 ms 后可补一次。窗口丢失重置连续性。总计仍最多两次，1500 ms 截止，不能仅凭派发成功记账。
 - 仅上述校园补救链路的抖音正式版 `com.ss.android.ugc.aweme` 例外。监控 3000 ms，前两次均已派发，第二次原窗口持续可读至少 500 ms 且距第二次至少 800 ms 才允许第三次。换窗事件即时撤销第三次资格，即使下一次轮询前已回到原窗口；根不可读打断连续性。其他来源、抖音极速版与普通跳转不延长。
 - 站内广告按精确窗口返回一次，独立于跨包冷却和放弃状态。派发前被系统窗口覆盖不消耗这次机会，必须再收到广告页事件才重试。小米 securitycore 分身选择器与授权弹窗同样豁免。
-- 所有校园来源 BACK 及成功确认均重新读取根的包名、窗口 ID、敏感类名及编辑焦点，以 `focusedApplication` 要求唯一活动和输入焦点同属该应用窗口。无效 ID、缺失或冲突的窗口列表一律放弃。首次派发还核对状态事件或层级补查取得的原窗口。仅测试模式的截屏申请也必须先核实原窗口/焦点，申请后再次复核最终 BACK。根节点读数滞后、系统确认页抢焦、复核期间关停或超时均取消，不记账。
+- 所有来源 BACK 及成功确认均重新读取根的包名、窗口 ID、敏感类名及编辑焦点，以 `focusedApplication` 要求唯一活动和输入焦点同属该应用窗口。无效 ID、缺失或冲突的窗口列表一律放弃。首次派发还核对状态事件或层级补查取得的原窗口。仅测试模式的截屏申请也必须先核实原窗口/焦点，申请后再次复核最终 BACK。根节点读数滞后、系统确认页抢焦、复核期间关停或超时均取消，不记账。
 
 ## 校园返回后再次外跳
 
@@ -33,4 +33,4 @@
 ## 验证与暂缓事项
 
 - 覆盖安装或改动跳转状态机后，按 [测试契约](testing.md) 核对冷启动跳过、跳转返回及跨应用切换日志；暂缓事项见 [当前交接](../../NOW.md)。
-- 从仓库根运行 `python tools/test_behavior.py`，ServiceBindingTest 会用 JDK 17 和临时 Android 替身编译真实服务，执行 [13 组服务入口对抗测试](../../tools/ServiceEventTest.java)。另见 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)、[跳转协调测试](../../tools/JumpCoordinatorTest.java)。
+- 从仓库根运行 `python tools/test_behavior.py`，ServiceBindingTest 会用 JDK 17 和临时 Android 替身编译真实服务，执行 [22 组服务入口对抗测试](../../tools/ServiceEventTest.java)。另见 [窗口测试](../../tools/WindowTest.java)、[判定测试](../../tools/BlockEngineTest.java)、[行为测试](../../tools/BehaviorTest.java)、[跳转协调测试](../../tools/JumpCoordinatorTest.java)。

@@ -15,7 +15,7 @@
 | 校园倒计时、先外跳后误点 | [校园](docs/contracts/campus.md)、[开屏](docs/contracts/splash.md) | SplashController.onCampusWindow / campusRedirect → Run.tap → ClearScreenService.focusedApplication | SplashControllerTest |
 | 校园微动、站内广告页与后续外跳 | [校园](docs/contracts/campus.md)、[跳转](docs/contracts/jump.md) | CampusGuard → WindowTracker.campusWindow / onState → JumpState.takeCampusReturn → JumpCoordinator.startRepeat / dispatch | WindowTest、JumpCoordinatorTest、BlockEngineTest、ServiceEventTest |
 | 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleInput → RuleStore → SplashScanner → RuleMatcher | RuleInputTest、RuleStoreTest、BehaviorTest、ScannerTest |
-| 统计、通知、导出 | [存储](docs/contracts/storage.md) | MainActivity / StatsActivity → PageQuery → StatsDb.summary / snapshot，StatsRecorder → StatsCsv.write | PageQueryTest、StorageTest、真机核账 |
+| 统计、通知、导出 | [存储](docs/contracts/storage.md) | MainActivity / StatsActivity → PageQuery → StatsDb.summary / snapshot，StatsRecorder → StatsCsv.write | PageQueryTest、StorageHostTest、StorageTest、真机核账 |
 | 截图、日志、列表复用 | [存储](docs/contracts/storage.md) | ShotCapture → ShotFiles，TestLogActivity → ShotLoader / RowLoader，StatsActivity → AppLabel | ShotFilesTest、StorageTest、控制器回归 |
 | 编译、安装、真机、守护 | [测试](docs/contracts/testing.md) | install-apk.ps1、ServiceBinding、KeepAliveService、BootReceiver、AccessibilityUtil | ServiceBindingTest、工程自检、构建、设备日志 |
 

@@ -1,5 +1,6 @@
 """Android storage regression. Remind the user to unlock before running with --serial."""
 import argparse
+import csv
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ ANDROID = SDK / "platforms/android-34/android.jar"
 
 
 def compile_test(out):
-    classes = ["StatsDb", "StatsCsv", "RowLoader", "ShotLoader", "RuleStore", "Rule",
+    classes = ["StatsDb", "StatsCsv", "RowLoader", "ShotLoader", "RuleStore", "Rule", "RuleInput",
                "Prefs", "RuleMatcher", "BlockEngine", "JumpState"]
     sources = [SRC / (name + ".java") for name in classes]
     sources.extend([TOOLS / "StorageTest.java", TOOLS / "RuleStoreTest.java"])
@@ -24,6 +25,20 @@ def compile_test(out):
     subprocess.run([BIN / "java", "-cp", SDK / "build-tools/34.0.0/lib/d8.jar",
                     "com.android.tools.r8.D8", "--min-api", "26", "--lib", ANDROID,
                     "--output", jar, *out.rglob("*.class")], check=True)
+    # JVM 独立编译，避免把主机专用 API 打进设备测试 dex。
+    cp = os.pathsep.join(map(str, [out, ANDROID]))
+    subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", out,
+                    TOOLS / "StorageHostTest.java"], check=True)
+    subprocess.run([BIN / "java", "-Xmx32m", "-cp", cp,
+                    "com.qingping.clean.StorageHostTest", out], check=True)
+    with (out / "qingping_stats.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream, strict=True)
+        assert next(rows) == ["时间", "应用", "包名", "类型", "方式"]
+        for i in range(10000):
+            row = next(rows)
+            assert row[1:] == ["'\ufeff =-名,\"称", f"'@pkg{i % 10}", "跳过开屏", f"'  +1,\"x\"{i}"]
+        assert next(rows, None) is None and rows.line_num == 10001
+    print("StorageHostTest passed: 10000 CSV rows, 2000 rules, 32 MiB heap")
     return jar
 
 

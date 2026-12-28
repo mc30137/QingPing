@@ -15,6 +15,10 @@ public final class RuleInputTest {
 
     public static void main(String[] args) {
         String pkg = "test.app";
+        for (String bad : new String[]{"\ufeffskip", "a\nb", "x\r", "\0", "\ufffd", "\ud800", "x".repeat(4097)}) {
+            invalid(Rule.TYPE_TEXT, pkg, bad, "", RuleInput.Error.FORMAT);
+        }
+        check(RuleInput.parse(Rule.TYPE_ID, pkg, "x".repeat(4096), "").rule != null, "长度上界");
         Rule global = RuleInput.parse(Rule.TYPE_TEXT, "  ", " ^Skip$ ", " ").rule;
         check(global.matchesPkg(pkg) && !global.builtin && global.delayMs == 0
                 && global.pattern().matcher("skip").matches(), "空范围、空延迟和正则大小写");

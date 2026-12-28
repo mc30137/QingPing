@@ -529,9 +529,7 @@ public final class JumpCoordinatorTest {
             r.applicationFocused = false;
             r.setRoot(TARGET);
             r.coordinator.start(from, TARGET, "跨包", r.tasks.now(), sport.equals(from));
-            boolean campus = sport.equals(from);
-            check(r.backCalls == (campus ? 0 : 1) && r.focusChecks == (campus ? 1 : 0),
-                    "校园跨包失焦取消，通用策略保持 " + from);
+            check(r.backCalls == 0 && r.focusChecks == 1, "跨包失焦取消 " + from);
         }
     }
 
