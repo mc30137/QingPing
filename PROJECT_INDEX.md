@@ -12,7 +12,8 @@
 | 跨包误返回、摇动、支付 | [跳转](docs/contracts/jump.md) | WindowTracker.onState → BlockEngine.onWindowSwitch → JumpCoordinator.start | WindowTest、BlockEngineTest、BehaviorTest、JumpCoordinatorTest |
 | 熄屏、热启动、重复补扫 | [解锁](docs/contracts/unlock.md) | ScreenReceiver → UnlockController → probeForeground | WindowTest、SplashControllerTest |
 | 校园悬浮广告、白名单隔离 | [校园](docs/contracts/campus.md) | SplashPolicy.forPackage → CampusAdPolicy.matchDelay | ScannerTest、SplashControllerTest |
-| 校园微动、站内广告页与后续外跳 | [校园](docs/contracts/campus.md)、[跳转](docs/contracts/jump.md) | CampusGuard → WindowTracker.campusWindow / onState → JumpCoordinator | WindowTest、JumpCoordinatorTest、BlockEngineTest |
+| 校园倒计时、先外跳后误点 | [校园](docs/contracts/campus.md)、[开屏](docs/contracts/splash.md) | SplashController.onCampusWindow / campusRedirect → Run.tap → ClearScreenService.focusedApplication | SplashControllerTest |
+| 校园微动、站内广告页与后续外跳 | [校园](docs/contracts/campus.md)、[跳转](docs/contracts/jump.md) | CampusGuard → WindowTracker.campusWindow / onState → JumpState.takeCampusReturn → JumpCoordinator.startRepeat / dispatch | WindowTest、JumpCoordinatorTest、BlockEngineTest |
 | 自定义规则、位置、延迟、坐标 | [规则](docs/contracts/rules.md) | RulesActivity → RuleInput → RuleStore → SplashScanner → RuleMatcher | RuleInputTest、RuleStoreTest、BehaviorTest、ScannerTest |
 | 统计、通知、导出 | [存储](docs/contracts/storage.md) | MainActivity / StatsActivity → PageQuery → StatsDb.summary / snapshot，StatsRecorder → StatsCsv.write | PageQueryTest、StorageTest、真机核账 |
 | 截图、日志、列表复用 | [存储](docs/contracts/storage.md) | ShotCapture → ShotFiles，TestLogActivity → ShotLoader / RowLoader，StatsActivity → AppLabel | ShotFilesTest、StorageTest、控制器回归 |

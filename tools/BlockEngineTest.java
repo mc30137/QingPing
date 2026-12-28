@@ -55,7 +55,7 @@ public class BlockEngineTest {
 
         // 用例 3: 跳过热区误触拦截（刚自动点击跳过按钮 200ms 内跳淘宝） -> 拦截
         state = resetState();
-        state.recordAutoClick("com.baidu.netdisk", now - 200);
+        state.recordAutoClick("com.baidu.netdisk", now - 200, 1, "skip");
         BlockEngine.Decision d3 = BlockEngine.onWindowSwitch(
                 "com.baidu.netdisk", "com.taobao.taobao", 500, now,
                 true, false, true, false, true, false, state
@@ -173,18 +173,19 @@ public class BlockEngineTest {
                         true, false, true, false, true, false, state).block);
 
         state = resetState();
-        state.recordAutoClick("com.app.a", now);
+        state.recordAutoClick("com.app.a", now, 1, "skip");
         assertEquals("用例10d: A的自动点击不触发B->C热区", false,
                 BlockEngine.onWindowSwitch("com.app.b", "tv.danmaku.bili", 500, now + 200,
                         true, false, false, false, true, false, state).block);
-        assertEquals("用例10e: A的回声过滤在399ms内生效", false, state.recordUserClick("com.app.a", now + 399));
+        assertEquals("用例10e: A的回声过滤在399ms内生效", true, state.consumeEcho("com.app.a", now + 399, 1, "skip"));
         assertEquals("用例10f: B的点击不被A的自动点击过滤", true, state.recordUserClick("com.app.b", now + 200));
-        assertEquals("用例10g: A的回声过滤在400ms解除", true, state.recordUserClick("com.app.a", now + 400));
+        state.recordAutoClick("com.app.a", now, 1, "skip");
+        assertEquals("用例10g: A的回声过滤在400ms解除", false, state.consumeEcho("com.app.a", now + 400, 1, "skip"));
         assertEquals("用例10h: A的自动点击热区在1499ms内生效", "跳过误触热区",
                 BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1499,
                         true, false, false, false, true, false, state).reason);
         state = resetState();
-        state.recordAutoClick("com.app.a", now);
+        state.recordAutoClick("com.app.a", now, 1, "skip");
         assertEquals("用例10i: A的自动点击热区在1500ms失效", "开屏期广告跳转",
                 BlockEngine.onWindowSwitch("com.app.a", "com.taobao.taobao", 500, now + 1500,
                         true, false, false, false, true, false, state).reason);

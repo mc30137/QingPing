@@ -150,7 +150,13 @@ public final class BlockEngine {
             return false;
         }
         String c = className.toString();
-        return c.contains("WXPayEntry") || c.contains("WXEntry")
+        // 包名 AlipayGphone 自身含 pay，只在类名末段匹配这个短词。
+        String lower = c.toLowerCase(Locale.ROOT);
+        String simple = lower.substring(lower.lastIndexOf('.') + 1);
+        return simple.contains("pay") || lower.contains("signin") || lower.contains("login")
+                || lower.contains("auth") || lower.contains("cashier") || lower.contains("password")
+                || lower.contains("verify") || lower.contains("biometric") || lower.contains("permission")
+                || c.contains("WXPayEntry") || c.contains("WXEntry")
                 || c.contains("WXCustomSchemeEntry") || c.contains("WXBizEntry")
                 || c.contains("WalletPay") || c.contains("WalletIap")
                 || c.contains("OrderHandlerUI") || c.contains("WalletBrandUI")
@@ -221,6 +227,8 @@ public final class BlockEngine {
     }
 
     public static class Decision {
+        static final Decision COOLDOWN = new Decision(false, "冷却中");
+        static final Decision CAMPUS_REPEAT = new Decision(true, "校园广告再次外跳");
         public final boolean block;
         public final String reason;
 
@@ -278,7 +286,13 @@ public final class BlockEngine {
             return new Decision(false, "已放弃拦截");
         }
         if (state != null && state.inCooldown(from, now)) {
-            return new Decision(false, "冷却中");
+            return Decision.COOLDOWN;
+        }
+
+        boolean recentUserClick = state != null
+                && (state.hasRecentUserClick(from, now) || state.hasAbandonedUserClick(from, now));
+        if (recentUserClick || (special && state != null && state.hasRecentUserClick(to, now))) {
+            return new Decision(false, "用户主动点击");
         }
 
         // ① 刚刚由清屏自动点击跳过按钮后 1.5s 内跨包跳向广告目标 = 点偏热区，直接拦截
@@ -297,21 +311,15 @@ public final class BlockEngine {
             return new Decision(true, "专属严格拦截");
         }
 
-        boolean recentUserClick = state != null
-                && (state.hasRecentUserClick(from, now) || state.hasAbandonedUserClick(from, now));
-
-        // ③ 摇一摇窗口：仅拦截跳向广告目标（或开启严格模式），绝不误伤正常应用切换与支付弹窗
+        // ③ 摇一摇窗口
         boolean activeShake = state != null && state.hasActiveShake(from, now);
-        if (shakeGuard && activeShake && !recentUserClick
+        if (shakeGuard && activeShake
                 && (isSplashAdTarget(to) || strict)) {
             return new Decision(true, "摇一摇窗口");
         }
 
         // ④ 开屏会话级拦截（核心：取代 gapMs<=1200，覆盖 2~6s 手持微动/摇一摇跳淘宝京东）
         if (inSplashGuard) {
-            if (recentUserClick) {
-                return new Decision(false, "开屏期用户主动点击");
-            }
             if (isSplashAdTarget(to)) {
                 return new Decision(true, "开屏期广告跳转");
             }
@@ -324,9 +332,6 @@ public final class BlockEngine {
         // ⑤ 日常非开屏期：沿用 1.2s 瞬时切换 + 强落地目标 / 严格模式
         if (gapMs < 0 || gapMs > JUMP_WINDOW_MS) {
             return new Decision(false, "切换过慢");
-        }
-        if (recentUserClick) {
-            return new Decision(false, "用户主动点击");
         }
         if (isAlwaysJumpTarget(to)) {
             return new Decision(true, "广告落地页");

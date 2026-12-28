@@ -33,6 +33,8 @@ public final class SplashControllerTest {
         final String pkg;
         boolean enhanced, allowed = true, active = true, accepted = true, missing, broken;
         int reads, shots, x, y;
+        boolean applicationFocused = true;
+        int windowChecks;
         Runnable beforeRefresh, beforeDispatch;
 
         Phone(String pkg) {
@@ -57,6 +59,10 @@ public final class SplashControllerTest {
 
         @Override public boolean isSpecial(String name) { return enhanced; }
         @Override public boolean canScan() { return allowed; }
+        @Override public boolean focusedApplication(int window) {
+            windowChecks++;
+            return applicationFocused && window == root.windowId;
+        }
         @Override public AccessibilityNodeInfo getRootInActiveWindow() {
             reads++;
             if (reads == 2 && beforeRefresh != null) beforeRefresh.run();
@@ -67,9 +73,10 @@ public final class SplashControllerTest {
             return active && window == root.windowId && name.equals(root.pkg);
         }
         @Override public ShotFiles.Request testShot(String name) { return new ShotFiles().request("shot" + ++shots); }
-        @Override public boolean dispatchTap(String name, int x, int y, Consumer<Boolean> callback) {
-            this.x = x;
-            this.y = y;
+        @Override public boolean dispatchTap(String name, int window, SplashScanner.Target target,
+                                             Consumer<Boolean> callback) {
+            this.x = target.x;
+            this.y = target.y;
             gestures.add(callback);
             if (broken) throw new IllegalStateException("模拟系统拒绝手势");
             return accepted;
@@ -403,10 +410,112 @@ public final class SplashControllerTest {
         p.controller.stop();
         p.tasks.advance(21000);
         check(p.events.isEmpty() && p.tasks.size() == 0, "跳转取消开屏确认，防止重复记账");
-        check(w.onUnlock(APP, "Main", p.tasks.now()) == WindowTracker.Probe.OPEN, "解锁补开扫描窗口");
+        check(w.onUnlock(APP, "Main", p.tasks.now(), true) == WindowTracker.Probe.OPEN, "解锁补开扫描窗口");
         p.start();
-        check(w.onUnlock(APP, "Main", p.tasks.now()) == WindowTracker.Probe.ALREADY_OPEN,
+        check(w.onUnlock(APP, "Main", p.tasks.now(), true) == WindowTracker.Probe.ALREADY_OPEN,
                 "同次解锁不重复启动控制器");
+    }
+
+    private static Phone opening(int id, int seconds) {
+        Phone p = campus();
+        p.root.windowId = id;
+        p.button.id = CampusAdPolicy.COUNTDOWN;
+        p.button.text = seconds + "S | 跳过";
+        p.button.h = 40;
+        return p;
+    }
+
+    private static void campusRedirectBeforeTap() {
+        for (int i = 0; i < 4; i++) {
+            Phone p = opening(41, 4);
+            p.start();
+            p.tasks.advance(500);
+            p.button.text = "3S | 跳过";
+            p.tasks.advance(550);
+            if (i == 0) p.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 42);
+            if (i == 1) p.controller.onCampusWindow(SPORT, CampusGuard.LANDING, 43);
+            if (i == 2) p.controller.onCampusWindow("com.miui.systemAdSolution",
+                    "com.miui.app.deeplink.DeepLinkActivity", 44);
+            if (i == 3) p.controller.campusRedirect();
+            check(p.controller.session() == null && p.tasks.size() == 0, "中转立即撤销旧任务 " + i);
+            p.button.text = "2S | 跳过";
+            p.tasks.advance(900);
+            p.controller.onCampusWindow(SPORT, CampusGuard.SPLASH, 41);
+            p.start();
+            p.controller.setRules(RULES);
+            p.tasks.advance(500);
+            check(p.gestures.isEmpty() && p.events.isEmpty() && p.shots == 0,
+                    "中转返回原开屏不再触摸和记账 " + i);
+            p.button.id = CampusAdPolicy.AD_CLOSE;
+            p.button.text = "关闭";
+            p.tasks.advance(1500);
+            check(p.gestures.isEmpty(), "原开屏不得换用其他关闭按钮 " + i);
+            p.root.windowId = 45;
+            p.controller.onCampusWindow(SPORT, CampusGuard.HOME, 45);
+            p.start();
+            p.tasks.advance(650);
+            check(p.gestures.size() == 1, "首页独立窗口仍可关闭广告 " + i);
+            p.button.id = CampusAdPolicy.COUNTDOWN;
+            p.button.text = "2S | 跳过";
+            p.root.windowId = 46;
+            p.controller.onCampusWindow(SPORT, CampusGuard.AD_SPLASH, 46);
+            p.start();
+            check(p.gestures.size() == 2, "新开屏不继承旧窗口保护 " + i);
+        }
+        for (String source : new String[]{CampusGuard.SPLASH, CampusGuard.AD_SPLASH}) {
+            Phone p = opening(51, 2);
+            p.controller.onCampusWindow(SPORT, source, 51);
+            p.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 52);
+            p.root.windowId = 53;
+            p.start();
+            check(p.gestures.size() == 1, "节点可读前转走，仅禁原开屏 " + source);
+            p.root.windowId = 51;
+            p.start();
+            check(p.gestures.size() == 1, "原开屏返回仍受保护 " + source);
+        }
+        for (boolean expired : new boolean[]{false, true}) {
+            Phone p = opening(61, 2);
+            p.missing = true;
+            p.start();
+            p.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 62);
+            p.tasks.advance(expired ? WindowTracker.SPLASH_MS + 1 : 500);
+            p.missing = false;
+            p.start();
+            check(p.gestures.size() == (expired ? 1 : 0), "无法确定原窗口时短时保护 " + expired);
+        }
+        Phone stale = opening(71, 2);
+        stale.beforeDispatch = () -> stale.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 72);
+        stale.start();
+        check(stale.gestures.isEmpty() && stale.tasks.size() == 0, "最后一次复核中发生中转也必须取消");
+        Phone sent = opening(73, 2);
+        sent.start();
+        sent.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 74);
+        sent.gestures.get(0).accept(true);
+        sent.root.children.clear();
+        sent.tasks.advance(5000);
+        check(sent.events.isEmpty() && sent.tasks.size() == 0, "中转窗口不作为点击成功证据");
+        Phone focus = opening(75, 2);
+        focus.applicationFocused = false;
+        focus.start();
+        focus.tasks.advance(1500);
+        check(focus.windowChecks > 0 && focus.gestures.isEmpty() && focus.events.isEmpty(),
+                "根窗口读数过期但系统焦点已离开，禁止派发");
+        Phone similar = opening(81, 4);
+        similar.start();
+        similar.controller.onCampusWindow(SPORT + ".other", CampusGuard.RELAY, 82);
+        similar.controller.onCampusWindow(SPORT, CampusGuard.RELAY + "Other", 83);
+        similar.button.text = "2S | 跳过";
+        similar.tasks.advance(500);
+        check(similar.gestures.size() == 1, "相似包名和类名不拦截");
+        for (String pkg : new String[]{SPORT, APP}) {
+            Phone generic = new Phone(pkg);
+            generic.applicationFocused = false;
+            generic.start();
+            generic.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 91);
+            generic.controller.campusRedirect();
+            check(generic.windowChecks == 0 && generic.gestures.size() == 1
+                    && generic.controller.session() != null, "通用开屏和未开启增强不受影响 " + pkg);
+        }
     }
 
     private static void campusCountdown() {
@@ -416,16 +525,43 @@ public final class SplashControllerTest {
         p.button.text = "4S | 跳过";
         p.button.h = 40;
         p.start();
-        p.tasks.advance(649);
-        check(p.gestures.isEmpty(), "校园组合倒计时初次可见时不立即碰触广告");
+        p.tasks.advance(1000);
+        check(p.gestures.isEmpty(), "校园倒计时仍为四秒时禁止触摸");
+        p.button.text = "3S|跳过";
+        p.tasks.advance(500);
+        check(p.gestures.isEmpty(), "复核时三秒继续等");
+        p.button.text = "2S | 跳过";
         p.button.x -= 20;
-        p.tasks.advance(1);
+        p.tasks.advance(200);
         check(p.gestures.size() == 1 && p.x == 895, "等待后按最新跳过文字位置点击");
+        p.gestures.get(0).accept(true);
+        p.tasks.advance(550);
+        check(p.gestures.size() == 1 && p.events.isEmpty(), "未消失不能重复派发或记账");
+        p.root.children.clear();
+        p.tasks.advance(600);
+        check(p.events.size() == 1, "单次点击后仍需确认消失");
+        p.root.children.add(p.button);
+        p.start();
+        p.tasks.advance(500);
+        check(p.gestures.size() == 1, "同窗口重开不能再点");
+        p.root.windowId++;
+        p.start();
+        check(p.gestures.size() == 2, "新窗口已有两秒可以立即点击");
         p.controller.stop();
+        p.root.windowId++;
+        p.button.text = "4S | 跳过";
         p.start();
         p.root.children.clear();
         p.tasks.advance(1200);
-        check(p.gestures.size() == 1, "新会话不复用旧等待时间和按钮位置");
+        check(p.gestures.size() == 2, "新会话不复用旧等待时间和按钮位置");
+        for (String label : new String[]{"1S | 跳过", "0S | 跳过", "跳过", "12S | 跳过", "跳过 | 2S"}) {
+            p.root.children.clear();
+            p.root.children.add(p.button);
+            p.button.text = label;
+            p.start();
+            p.tasks.advance(900);
+            check(p.gestures.size() == 2, "不符合两秒组合按钮 " + label);
+        }
     }
 
     private static void campusSettle() {
@@ -463,6 +599,7 @@ public final class SplashControllerTest {
     }
 
     public static void main(String[] args) {
+        campusRedirectBeforeTap();
         campusSettle();
         campusCountdown();
         success();

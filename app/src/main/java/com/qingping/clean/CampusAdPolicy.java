@@ -6,6 +6,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 运动世界校园的节点特征和长驻扫描参数。广告主体只提供上下文，不能作为点击目标。 */
 final class CampusAdPolicy extends SplashPolicy {
@@ -13,6 +15,14 @@ final class CampusAdPolicy extends SplashPolicy {
     static final String COUNTDOWN = Rule.SPECIAL_PKG + ":id/tev_countdown";
     static final String AD_CLOSE = Rule.SPECIAL_PKG + ":id/ad_close";
     static final long SETTLE_MS = 650;
+    private static final Pattern TIMER = Pattern.compile("([0-9]{1,2})\\s*[sS秒]?\\s*\\|\\s*跳过");
+
+    static int seconds(Rect bounds, CharSequence text, CharSequence desc) {
+        CharSequence label = text != null && text.length() > 0 ? text : desc;
+        if (bounds.width() < 2 * bounds.height() || !splitSkip(label)) return -1;
+        Matcher m = TIMER.matcher(label);
+        return m.matches() ? Integer.parseInt(m.group(1)) : -1;
+    }
     private static final long ACTIVE_POLL_MS = 60_000;
 
     private CampusAdPolicy() {
@@ -49,7 +59,7 @@ final class CampusAdPolicy extends SplashPolicy {
     }
 
     static boolean needsSettle(String id) {
-        return COUNTDOWN.equals(id) || AD_CLOSE.equals(id);
+        return AD_CLOSE.equals(id);
     }
 
     @Override

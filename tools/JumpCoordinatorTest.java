@@ -43,7 +43,9 @@ public final class JumpCoordinatorTest {
         boolean canAct = true;
         boolean special = true;
         boolean stillActiveOk = true;
-        Runnable duringShot, duringCheck;
+        boolean applicationFocused = true;
+        int focusChecks;
+        Runnable duringShot, duringCheck, duringFocus;
         int backCalls;
 
         Rig() {
@@ -75,6 +77,8 @@ public final class JumpCoordinatorTest {
             if (coordinator.onWindowState(pkg, now)) {
                 return null;
             }
+            if (windows.jumpState().abandonedFrom(pkg) && root != null && pkg.equals(root.pkg)
+                    && focusedApplication(root.windowId)) windows.jumpState().clearAbandoned();
             WindowTracker.Change c = windows.onState(pkg, cls, now, null, SETTINGS);
             if (c.action == BLOCK) {
                 coordinator.start(c.from, pkg, c.decision.reason, now);
@@ -112,7 +116,15 @@ public final class JumpCoordinatorTest {
         @Override
         public boolean stillActive(String pkg, int windowId) {
             if (duringCheck != null) duringCheck.run();
-            return stillActiveOk && root != null && pkg.equals(root.pkg) && root.windowId == windowId;
+            return stillActiveOk && root != null && root.windowId == windowId
+                    && BlockEngine.canAct(pkg, root.pkg, root.getClassName()) && !SplashScanner.inputFocused(root);
+        }
+
+        @Override
+        public boolean focusedApplication(int windowId) {
+            focusChecks++;
+            if (duringFocus != null) duringFocus.run();
+            return applicationFocused && root != null && root.windowId == windowId;
         }
 
         @Override
@@ -353,12 +365,12 @@ public final class JumpCoordinatorTest {
 
         // 自动点击回声在来源页不取消正在进行的跳转监控
         Rig rEcho = new Rig();
-        rEcho.windows.onAutoClick(APP, rEcho.tasks.now());
+        rEcho.windows.onAutoClick(APP, rEcho.tasks.now(), 1, "skip");
         rEcho.setRoot(TARGET);
         rEcho.backResults.add(true);
         rEcho.onState(TARGET, "AdActivity");
         rEcho.tasks.advance(100);
-        rEcho.userClick(APP);
+        if (!rEcho.windows.jumpState().consumeEcho(APP, rEcho.tasks.now(), 1, "skip")) rEcho.userClick(APP);
         check(rEcho.coordinator.isActive(), "来源页自动点击回声不取消跳转");
     }
 
@@ -489,6 +501,40 @@ public final class JumpCoordinatorTest {
                 && !timed.windows.jumpState().isAbandoned(sport, sport), "站内返回超时无残留、无跨包污染");
     }
 
+    private static void campusLandingFocus() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        for (int i = 0; i < 6; i++) {
+            Rig r = new Rig();
+            r.setRoot(sport, "android.widget.FrameLayout", 91);
+            if (i == 0) r.applicationFocused = false;
+            if (i == 1) r.duringFocus = () -> r.windows.protect(AUTH);
+            if (i == 2) r.duringFocus = () -> r.special = false;
+            if (i == 3) r.duringFocus = () -> r.tasks.block(1500);
+            if (i == 4) r.duringFocus = r.coordinator::cancel;
+            if (i == 5) r.duringFocus = () -> r.setRoot(sport, CampusGuard.HOME, 92);
+            r.coordinator.startLanding(91, r.tasks.now());
+            r.tasks.advance(1600);
+            check(r.focusChecks == 1 && r.backCalls == 0 && r.confirmed.isEmpty()
+                    && !r.coordinator.isActive() && r.tasks.size() == 0
+                    && !r.windows.jumpState().inCooldown(sport, r.tasks.now()), "站内派发前失焦或被打断 " + i);
+            r.applicationFocused = r.special = true;
+            r.duringFocus = null;
+            r.windows.protect(null);
+            r.setRoot(sport, "android.widget.FrameLayout", 91);
+            r.coordinator.startLanding(91, r.tasks.now());
+            check(r.backCalls == 1 && r.focusChecks == 2, "失焦取消不消耗真实站内返回机会 " + i);
+        }
+        for (String from : new String[]{APP, sport}) {
+            Rig r = new Rig();
+            r.applicationFocused = false;
+            r.setRoot(TARGET);
+            r.coordinator.start(from, TARGET, "跨包", r.tasks.now(), sport.equals(from));
+            boolean campus = sport.equals(from);
+            check(r.backCalls == (campus ? 0 : 1) && r.focusChecks == (campus ? 1 : 0),
+                    "校园跨包失焦取消，通用策略保持 " + from);
+        }
+    }
+
     private static void campusSequence() {
         String sport = BlockEngine.SPECIAL_PKG;
         Rig r = new Rig();
@@ -498,7 +544,7 @@ public final class JumpCoordinatorTest {
         r.onState(sport, CampusGuard.SPLASH);
         r.tasks.advance(3000);
         check(r.windows.campus.recordMotion(r.tasks.now()), "广告页捕获微动");
-        r.windows.onAutoClick(sport, r.tasks.now());
+        r.windows.onAutoClick(sport, r.tasks.now(), 1, "skip");
         r.windows.campusAdInteraction(r.tasks.now());
         r.tasks.advance(90);
         r.onState(sport, CampusGuard.HOME);
@@ -579,8 +625,151 @@ public final class JumpCoordinatorTest {
         check(transientRoot.confirmed.size() == 1, "原返回生效无需补按");
     }
 
+    private static void campusDouyin() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        String target = "com.ss.android.ugc.aweme";
+        for (int i = 0; i < 3; i++) {
+            Rig r = new Rig();
+            String dest = i == 2 ? target + ".lite" : target;
+            r.setRoot(dest);
+            r.coordinator.start(i == 0 ? APP : sport, dest, "隔离", r.tasks.now(), i != 1);
+            r.coordinator.onWindowState(dest, r.tasks.now());
+            r.tasks.advance(1500);
+            check(r.backCalls == 2 && !r.coordinator.isActive() && r.tasks.size() == 0,
+                    "其他来源、普通模式和极速版不延长抖音监控 " + i);
+        }
+        for (int i = 0; i < 9; i++) {
+            Rig r = new Rig();
+            r.setRoot(target, "Detail", 21);
+            r.coordinator.start(sport, target, "校园", r.tasks.now(), true);
+            r.setRoot(target, "Main", 22);
+            r.coordinator.onWindowState(target, r.tasks.now());
+            r.tasks.advance(1100);
+            check(r.backCalls == 2, "抖音第二次返回后先等待 " + i);
+            if (i == 1) r.userClick(target);
+            if (i == 2) r.setRoot(AUTH);
+            if (i == 3) r.special = false;
+            if (i == 4) r.root.focused = true;
+            if (i == 5) r.root.windowId++;
+            if (i == 6) r.setRoot(HOME);
+            if (i == 7) r.setRoot(null);
+            r.tasks.advance(650);
+            check(r.backCalls == (i == 0 || i == 8 ? 3 : 2), "仅稳定停留可第三次返回 " + i);
+            if (i == 0) r.setRoot(sport);
+            r.tasks.advance(2000);
+            check(r.confirmed.size() == (i == 0 ? 1 : 0) && r.tasks.size() == 0
+                    && r.backCalls <= 3, "抖音返回上限和实际确认 " + i);
+        }
+    }
+
+    private static Rig afterReturn(String target, boolean landing) {
+        Rig r = new Rig();
+        String sport = BlockEngine.SPECIAL_PKG;
+        r.onState(HOME, "Launcher");
+        r.onState(sport, CampusGuard.SPLASH);
+        r.setRoot(target, "AdDetail", 10);
+        check(r.onState(target, "AdDetail").action == BLOCK, "校园首次外跳");
+        r.setRoot(sport, CampusGuard.LANDING, 11);
+        r.coordinator.onWindowState(sport, CampusGuard.LANDING, 11, r.tasks.now());
+        check(r.confirmed.size() == 1, "跨包返回已确认");
+        if (landing) {
+            check(r.windows.campusWindow(sport, CampusGuard.LANDING, 11, r.tasks.now(), SETTINGS)
+                    == WindowTracker.CampusWindow.LANDING, "识别精确广告落地页");
+            r.coordinator.startLanding(11, r.tasks.now());
+            r.tasks.advance(100);
+            r.setRoot(sport, CampusGuard.SPLASH, 12);
+            r.coordinator.onWindowState(sport, CampusGuard.SPLASH, 12, r.tasks.now());
+        }
+        return r;
+    }
+
+    private static void campusRepeat() {
+        String sport = BlockEngine.SPECIAL_PKG;
+        String wallet = "com.eg.android.AlipayGphone";
+        for (String dest : new String[]{wallet, "com.ss.android.ugc.aweme", "com.taobao.idlefish"}) {
+            // 旧包 15 轮跨包确认至再次拉起目标的时间差，窗口和控件使用测试替身。
+            for (int delay : new int[]{382,576,438,293,480,373,446,404,198,424,287,415,498,508,333}) {
+                Rig r = afterReturn(dest, true);
+                r.tasks.advance(delay - 100);
+                r.setRoot(dest, "AdDetail", 13);
+                WindowTracker.Change c = r.windows.onState(dest, "AdDetail", r.tasks.now(), null, SETTINGS);
+                check(c.action == BLOCK && c.decision == BlockEngine.Decision.CAMPUS_REPEAT,
+                        "同一广告再次拉起 " + delay);
+                r.coordinator.startRepeat(dest, 13, r.tasks.now());
+                r.tasks.advance(149);
+                check(r.backCalls == 2, "短暂等待");
+                r.tasks.advance(1);
+                check(r.backCalls == 3 && r.confirmed.size() == 2, "二跳派发不等于返回");
+                r.setRoot(sport, CampusGuard.SPLASH, 12);
+                r.tasks.advance(100);
+                check(r.confirmed.size() == 3 && r.tasks.size() == 0, "二跳确认清理");
+                r.windows.campusWindow(sport, CampusGuard.LANDING, 14, r.tasks.now(), SETTINGS);
+                check(r.windows.onState(dest, "AdDetail", r.tasks.now(), null, SETTINGS).action != BLOCK,
+                        "补救确认后不再循环");
+            }
+        }
+        for (int i = 0; i < 12; i++) {
+            Rig r = afterReturn(wallet, i != 0);
+            if (i == 1) r.userClick(sport);
+            if (i == 2) r.userClick(wallet);
+            if (i == 3) r.windows.protect(AUTH);
+            if (i == 4) r.windows.jumpState().markAbandoned(sport, wallet, r.tasks.now());
+            String cls = i == 5 ? "H5PayActivity" : i == 6 ? "CashierActivity"
+                    : i == 7 ? "SDKOAuth" : i == 8 ? "PasswordActivity" : "AdDetail";
+            WindowTracker.Options opts = new WindowTracker.Options(i != 9, false, true, i != 10);
+            check(r.windows.onState(i == 11 ? TARGET : wallet, cls, r.tasks.now(), null, opts).action != BLOCK,
+                    "冷却不放宽 " + i);
+        }
+        for (int i = 0; i < 14; i++) {
+            Rig r = afterReturn(wallet, true);
+            r.setRoot(wallet, "AdDetail", 20);
+            r.coordinator.startRepeat(wallet, 20, r.tasks.now());
+            if (i == 0) r.applicationFocused = false;
+            if (i == 1) r.root.focused = true;
+            if (i == 2) r.setRoot(AUTH);
+            if (i == 3) r.setRoot(wallet, "WalletPay", 20);
+            if (i == 4) r.setRoot("com.miui.securitycore");
+            if (i == 5) r.root.windowId++;
+            if (i == 6) r.special = false;
+            if (i == 7) r.userClick(wallet);
+            if (i == 8) r.coordinator.onWindowState(wallet, "CashierActivity", 21, r.tasks.now());
+            if (i == 9) r.setRoot(wallet, "LoginActivity", 20);
+            if (i == 10) r.duringFocus = () -> r.windows.protect(AUTH);
+            if (i == 11) r.setRoot(sport, CampusGuard.HOME, 22);
+            if (i == 12) r.coordinator.onWindowState(sport, CampusGuard.HOME, 22, r.tasks.now());
+            if (i == 13) r.setRoot(HOME);
+            r.tasks.advance(2000);
+            check(r.backCalls == 2 && r.confirmed.size() == 2 && r.tasks.size() == 0,
+                    "二跳派发前撤销 " + i);
+        }
+        Rig swap = afterReturn(wallet, true);
+        swap.setRoot(wallet, "AdDetail", 25);
+        swap.coordinator.startRepeat(wallet, 25, swap.tasks.now());
+        swap.tasks.advance(200);
+        swap.setRoot(wallet, "AdDetail", 26);
+        swap.coordinator.onWindowState(wallet, "AdDetail", 26, swap.tasks.now());
+        swap.tasks.advance(500);
+        check(swap.backCalls == 4, "同一目标返回后仍有新广告窗口，按既有间隔补救");
+        swap.coordinator.onWindowState(wallet, "AdDetail", 26, swap.tasks.now());
+        swap.tasks.advance(1800);
+        check(swap.backCalls == 4 && swap.confirmed.size() == 2 && !swap.coordinator.isActive()
+                && swap.windows.jumpState().isAbandoned(sport, wallet), "二跳超时无循环、不计成功");
+        Rig invalidated = afterReturn(wallet, true);
+        invalidated.windows.protect("com.miui.securitycore");
+        invalidated.windows.protect(null);
+        check(invalidated.windows.onState(wallet, "AdDetail", invalidated.tasks.now(), null, SETTINGS)
+                .action != BLOCK, "分身选择器结束后不复用旧证据");
+        Rig expired = afterReturn(wallet, true);
+        expired.tasks.advance(BlockEngine.BLOCK_COOLDOWN_MS - 100);
+        check(!expired.windows.jumpState().takeCampusReturn(wallet, expired.tasks.now()),
+                "冷却期结束时不再适用二跳例外");
+    }
+
     public static void main(String[] args) {
+        campusRepeat();
+        campusDouyin();
         campusLanding();
+        campusLandingFocus();
         campusSequence();
         campusRetained();
         delayedRootAndConfirm();

@@ -14,7 +14,22 @@ final class JumpController {
     private boolean sent;
     private boolean done;
     private final boolean campusRetry;
+    private final boolean campusDouyin;
+    private int secondWindow = -1;
     private final int landingWindow;
+    private int repeatWindow = -1;
+
+    boolean repeat() {
+        return repeatWindow >= 0;
+    }
+
+    boolean matchesRepeat(int id) {
+        return repeatWindow == id;
+    }
+
+    void setRepeatWindow(int id) {
+        if (!repeat() || sent) repeatWindow = id;
+    }
     private int returnWindow = -1;
     private int retainedWindow = -1;
     private long retainedAt;
@@ -29,6 +44,7 @@ final class JumpController {
         this.reason = reason;
         start = now;
         campusRetry = retry && BlockEngine.SPECIAL_PKG.equals(from) && BlockEngine.isSplashAdTarget(target);
+        campusDouyin = campusRetry && window < 0 && "com.ss.android.ugc.aweme".equals(target);
         landingWindow = window;
     }
 
@@ -36,8 +52,12 @@ final class JumpController {
         return landingWindow >= 0;
     }
 
+    boolean campusSource() {
+        return BlockEngine.SPECIAL_PKG.equals(from);
+    }
+
     boolean campusOnly() {
-        return internal() || campusRetry;
+        return internal() || campusRetry || repeat();
     }
 
     boolean onCampusWindow(CharSequence cls, int windowId) {
@@ -57,7 +77,8 @@ final class JumpController {
     }
 
     long remaining(long now) {
-        return now < start ? 0 : Math.max(0, BlockEngine.BLOCK_COOLDOWN_MS - (now - start));
+        long limit = campusDouyin ? 3000 : BlockEngine.BLOCK_COOLDOWN_MS;
+        return now < start ? 0 : Math.max(0, limit - (now - start));
     }
 
     void targetEvent(boolean targetVisible) {
@@ -93,22 +114,28 @@ final class JumpController {
                 done = true;
                 return Step.CONFIRM;
             }
+            if (repeat()) return Step.CANCEL;
             if (attempts == 0 && now - start <= (BlockEngine.SPECIAL_PKG.equals(from) ? 900 : 220)) {
                 return Step.WAIT;
             }
         } else if (target.equals(active)) {
+            if (repeat() && window != repeatWindow) return sent ? Step.WAIT : Step.CANCEL;
             if (attempts == 0 || (attempts == 1 && (!sent || remnant)
                     && now - lastAttempt >= (sent ? 450 : 150))) {
                 return Step.BACK;
             }
-            // 部分落地页吞掉 BACK 后不再发状态事件。限校园广告目标，同一窗口持续可见才补一次。
-            if (campusRetry && sent && attempts == 1 && window >= 0) {
+            // 抖音广告详情返回后可能留在抖音主窗口。只允许在第二次派发的原窗口再补一次。
+            boolean finalRetry = campusDouyin && attempts == 2 && window == secondWindow;
+            if (campusRetry && sent && (attempts == 1 || finalRetry) && window >= 0) {
                 if (retainedWindow != window) {
                     retainedWindow = window;
                     retainedAt = now;
-                } else if (now - lastAttempt >= 650 && now - retainedAt >= 300) {
+                } else if (now - lastAttempt >= (finalRetry ? 800 : 650)
+                        && now - retainedAt >= (finalRetry ? 500 : 300)) {
                     return Step.BACK;
                 }
+            } else if (attempts == 2 && window >= 0 && window != secondWindow) {
+                secondWindow = -1;
             }
             return Step.WAIT;
         }
@@ -117,7 +144,13 @@ final class JumpController {
     }
 
     void dispatched(long now, boolean ok) {
+        dispatched(now, ok, -1);
+    }
+
+    void dispatched(long now, boolean ok, int window) {
         attempts++;
+        retainedWindow = -1;
+        if (campusDouyin && attempts == 2 && ok && sent) secondWindow = window;
         lastAttempt = now;
         remnant = false;
         sent |= ok;

@@ -41,16 +41,17 @@ public final class WindowTest {
         WindowTracker.Change blocked = state(w, TARGET, 5300);
         check(blocked.action == BLOCK && APP.equals(blocked.from) && blocked.gap == 2700, "跨包拦截");
         check(state(w, APP, 5600).action == KEEP, "被拦目标不成为来源");
-        check(w.onUnlock(APP, null, 5700) == ALREADY_OPEN, "重复开窗");
+        check(w.onUnlock(APP, null, 5700, true) == ALREADY_OPEN, "重复开窗");
         w.protect("android");
         check(!w.onWindowsChanged("com.example.other", null, 28000, null), "保护期间不启动层级扫描");
-        check(w.onUnlock(AUTH, null, 30000) == RETRY, "解锁授权窗口");
-        check(w.onUnlock(HOME, null, 30100) == RETRY, "解锁桌面");
-        check(w.onUnlock(APP, "PermissionDialog", 30200) == RETRY, "同包权限框");
-        check(w.onUnlock(APP, null, 31000) == OPEN, "长熄屏返回原应用");
+        check(w.onUnlock(AUTH, null, 30000, true) == RETRY, "解锁授权窗口");
+        check(w.onUnlock(HOME, null, 30100, true) == RETRY, "解锁桌面");
+        check(w.onUnlock(APP, "PermissionDialog", 30200, true) == RETRY, "同包权限框");
+        check(w.onUnlock(APP, "Main", 30900, false) == RETRY && w.protectedWindow(), "解锁失焦不清保护");
+        check(w.onUnlock(APP, null, 31000, true) == OPEN, "长熄屏返回原应用");
         check(!w.protectedWindow(), "解锁确认真实前台后清除旧系统窗口保护");
         w.protect(APP);
-        check(w.onUnlock(APP, "MainActivity", 32000) == RETRY && w.protectedWindow(), "同包授权仍保护");
+        check(w.onUnlock(APP, "MainActivity", 32000, true) == RETRY && w.protectedWindow(), "同包授权仍保护");
         w.protect(null);
         blocked = state(w, TARGET, 33000);
         check(blocked.action == BLOCK && blocked.gap == 27400, "解锁只刷新防护期");
@@ -71,7 +72,7 @@ public final class WindowTest {
         check(w.onState(TARGET, "Main", 4000, s, SETTINGS).action == START, "跳过后防护早停");
         w = new WindowTracker();
         state(w, APP, 1000);
-        check(w.onUnlock("com.example.other", null, 30000) == OPEN, "解锁探测跨包");
+        check(w.onUnlock("com.example.other", null, 30000, true) == OPEN, "解锁探测跨包");
         check(APP.equals(state(w, "com.example.other", 31000).from), "解锁探测不改来源");
     }
 
@@ -81,7 +82,10 @@ public final class WindowTest {
         state(w, TARGET, 1000);
         check(state(w, sport, 10000).action == START, "从商业应用进入校园");
         w.onUserClick(sport, 19900);
-        check(state(w, TARGET, 20000).action == BLOCK, "首页横幅回跳上个商业包");
+        check(state(w, TARGET, 20000).action != BLOCK, "校园用户点击优先于严格分支");
+        w = new WindowTracker();
+        state(w, sport, 10000);
+        check(state(w, TARGET, 20000).action == BLOCK, "没有人工介入的首页商业跳转");
         check(w.campusTarget(TARGET) && !w.campusTarget(AUTH), "无状态事件的目标过滤");
         check(state(w, "com.xiaomi.market", 400000).action == BLOCK, "五分钟后商店跳转");
         check(state(w, sport, 401000).action == START, "返回校园恢复扫描");
@@ -128,9 +132,9 @@ public final class WindowTest {
         check(w.campusWindow(sport, CampusGuard.LANDING, 8, 11000, SETTINGS) == LANDING, "识别指定校园广告页");
         check(w.campusWindow(sport, CampusGuard.LANDING, 10, 14000, SETTINGS) == IGNORE_LANDING,
                 "过期不拦站内网页");
-        w.onAutoClick(sport, 15000);
+        w.onAutoClick(sport, 15000, 1, "skip");
         w.campusAdInteraction(15000);
-        check(!w.onUserClick(sport, 15100) && w.campus.watching(15200, true), "自身手势回声不终止保护");
+        check(w.jumpState().consumeEcho(sport, 15100, 1, "skip") && w.campus.watching(15200, true), "自身手势回声不终止保护");
         check(w.onUserClick(sport, 15700) && !w.campus.watching(15800, true)
                 && !w.campus.recordMotion(15800), "普通功能点击结束微动和延迟保护");
         check(w.onUserClick(sport, 18000, true) && w.campus.recordMotion(19000), "新的广告交互重新生效");
@@ -174,7 +178,7 @@ public final class WindowTest {
 
         w = new WindowTracker();
         state(w, APP, 1000);
-        w.onAutoClick(APP, 1200);
+        w.onAutoClick(APP, 1200, 1, "skip");
         check(state(w, other, 1300).action == START, "自动点击后切入B");
         check(w.onUserClick(other, 1400), "B内点击不被A的自动点击回声过滤");
         check(state(w, "tv.danmaku.bili", 1500).action == START, "A的自动点击不触发B的热区误判");

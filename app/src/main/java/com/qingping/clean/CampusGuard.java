@@ -4,6 +4,7 @@ package com.qingping.clean;
 final class CampusGuard {
     private static final String PKG = BlockEngine.SPECIAL_PKG;
     static final String SPLASH = PKG + ".mvi.splash.SplashActivity";
+    static final String AD_SPLASH = PKG + ".mvi.splash.AdActivity";
     static final String HOME = PKG + ".mvi.home.HomeActivity";
     static final String RELAY = "com.yfanads.android.adx.core.TransparentActivity";
     static final String LANDING = "com.yfanads.android.adx.webview.AdxWebViewActivity";
@@ -17,6 +18,11 @@ final class CampusGuard {
 
     static boolean source(CharSequence cls) {
         return named(cls, HOME) || named(cls, SPLASH);
+    }
+
+    static boolean repeatWindow(String pkg, CharSequence cls) {
+        if (cls == null || cls.length() == 0 || !BlockEngine.canAct(pkg, pkg, cls)) return false;
+        return !cls.toString().startsWith("android.");
     }
 
     static boolean systemRelay(String pkg, CharSequence cls) {

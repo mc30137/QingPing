@@ -39,15 +39,24 @@ final class WindowTracker {
 
     boolean onUserClick(String pkg, long now, boolean adSource) {
         if (protectedWindow() || !jumpState.recordUserClick(pkg, now)) return false;
-        if (campusForeground() && lastPkg.equals(pkg)) {
-            if (adSource) campus.adInteraction(now);
+        if (campusForeground()) {
+            jumpState.associateClick(lastPkg);
+            if (adSource && lastPkg.equals(pkg)) campus.adInteraction(now);
             else campus.clear();
         }
         return true;
     }
 
-    void onAutoClick(String pkg, long now) {
-        jumpState.recordAutoClick(pkg, now);
+    void resetSession() {
+        campus.clear();
+        jumpState.resetSession();
+        lastPkg = prevPkg = null;
+        lastWindowAt = prevPkgSwitchAt = lastWinCheckAt = 0;
+        windowEnter.clear();
+    }
+
+    void onAutoClick(String pkg, long now, int window, String id) {
+        jumpState.recordAutoClick(pkg, now, window, id);
     }
 
     void onShake(long now) {
@@ -87,9 +96,20 @@ final class WindowTracker {
 
     // 只记录受保护窗口的归属，不更新跨包来源。锁屏期间的系统窗口可能没有退出事件。
     private String protectedPkg;
+    private int protectedId = -1;
 
     void protect(String pkg) {
+        protect(pkg, -1);
+    }
+
+    void protect(String pkg, int id) {
+        if (pkg != null) jumpState.clearCampusReturn();
         protectedPkg = pkg;
+        protectedId = id;
+    }
+
+    boolean sameProtectedWindow(int window) {
+        return protectedWindow() && protectedId >= 0 && protectedId == window;
     }
 
     boolean protectedWindow() {
@@ -124,8 +144,9 @@ final class WindowTracker {
             return CampusWindow.RELAY;
         }
         if (!CampusGuard.named(cls, CampusGuard.LANDING)) return CampusWindow.NORMAL;
-        return window >= 0 && campus.watching(now, options.shake)
-                ? CampusWindow.LANDING : CampusWindow.IGNORE_LANDING;
+        if (window < 0 || !campus.watching(now, options.shake)
+                || jumpState.hasRecentUserClick(pkg, now)) return CampusWindow.IGNORE_LANDING;
+        return CampusWindow.LANDING;
     }
 
     static final class Change {
@@ -193,7 +214,8 @@ final class WindowTracker {
     }
 
     boolean onWindowsChanged(String fg, CharSequence cls, long now, SplashSession active) {
-        if (protectedWindow() || lastPkg == null || lastPkg.equals(fg) || !scanAllowed(fg, cls)
+        if ((campusForeground() && jumpState.hasRecentUserClick(lastPkg, now))
+                || protectedWindow() || lastPkg == null || lastPkg.equals(fg) || !scanAllowed(fg, cls)
                 || jumpState.isAbandoned(lastPkg, fg)
                 || scanning(fg, active, now)
                 || (guarded(now, active) && BlockEngine.isSplashAdTarget(fg))
@@ -210,13 +232,13 @@ final class WindowTracker {
 
     enum Probe { RETRY, ALREADY_OPEN, OPEN }
 
-    Probe onUnlock(String fg, CharSequence cls, long now) {
-        if (!scanAllowed(fg, cls) || fg.equals(protectedPkg)) {
+    Probe onUnlock(String fg, CharSequence cls, long now, boolean focused) {
+        if (!scanAllowed(fg, cls) || fg.equals(protectedPkg)
+                || (protectedWindow() && !focused) || jumpState.isAbandoned(lastPkg, fg)) {
             return Probe.RETRY;
         }
         // 仅在真实解锁、已读到另一个可扫描的活动窗口后清理旧保护。
-        protectedPkg = null;
-        jumpState.clearAbandoned();
+        protect(null);
         Long last = windowEnter.get(fg);
         if (last != null && now - last < UnlockController.PROBE_WINDOW_MS + 1500) {
             return Probe.ALREADY_OPEN;
@@ -225,12 +247,27 @@ final class WindowTracker {
         return Probe.OPEN;
     }
 
-    Change onState(String pkg, CharSequence className, long now, SplashSession active, Options options) {
+    static boolean ignoredState(String pkg, CharSequence className) {
         String cls = className == null ? "" : className.toString();
-        if (pkg == null || pkg.isEmpty() || BlockEngine.isAuthPrompt(pkg, className)
-                || pkg.toLowerCase(Locale.ROOT).contains("systemui")
-                || cls.startsWith("android.widget.") || cls.startsWith("android.view.")
-                || cls.contains("Toast")) {
+        return pkg == null || pkg.isEmpty() || cls.isEmpty() || BlockEngine.isAuthPrompt(pkg, className)
+                || isSystemUiWindow(pkg) || cls.startsWith("android.widget.")
+                || cls.startsWith("android.view.") || cls.contains("Toast");
+    }
+
+    // 支付等敏感页仅恢复已核实的归属，不能进入任何动作判定。
+    void recoverOwner(String pkg, long now) {
+        if (!pkg.equals(lastPkg)) {
+            prevPkg = lastPkg;
+            prevPkgSwitchAt = now;
+            jumpState.onWindowCommitted(pkg);
+            campus.clear();
+        }
+        lastPkg = pkg;
+        lastWindowAt = now;
+    }
+
+    Change onState(String pkg, CharSequence className, long now, SplashSession active, Options options) {
+        if (ignoredState(pkg, className) || protectedWindow()) {
             return new Change(Action.IGNORE, lastPkg, 0, false, null);
         }
         String from = lastPkg;
@@ -239,6 +276,8 @@ final class WindowTracker {
         boolean payment = BlockEngine.isPaymentOrAuthWindow(pkg, className);
         boolean back = payment || returning(pkg, now);
         boolean recoveringAbandoned = changed && from != null && jumpState.isAbandoned(from, pkg);
+        boolean userTransition = changed && options.enhanced && campusForeground()
+                && jumpState.hasRecentUserClick(from, now);
         BlockEngine.Decision decision = null;
         if (changed && from != null) {
             boolean enhanced = options.enhanced && campusForeground();
@@ -252,6 +291,11 @@ final class WindowTracker {
             decision = BlockEngine.onWindowSwitch(from, pkg, gap, now, options.jump,
                     options.strict, options.shake, enhanced, guard,
                     back, jumpState);
+            if (decision == BlockEngine.Decision.COOLDOWN && enhanced && !protectedWindow()
+                    && campus.watching(now, options.shake) && CampusGuard.repeatWindow(pkg, className)
+                    && jumpState.takeCampusReturn(pkg, now)) {
+                decision = BlockEngine.Decision.CAMPUS_REPEAT;
+            }
             if (decision.block) {
                 return new Change(Action.BLOCK, from, gap, back, decision);
             }
@@ -263,9 +307,7 @@ final class WindowTracker {
             prevPkg = from;
             prevPkgSwitchAt = now;
         }
-        if (!changed) {
-            jumpState.clearAbandoned();
-        } else {
+        if (changed) {
             jumpState.onWindowCommitted(pkg);
             if (options.enhanced && options.jump && !back && BlockEngine.SPECIAL_PKG.equals(pkg)) {
                 campus.enter(now);
@@ -281,8 +323,9 @@ final class WindowTracker {
         lastWindowAt = now;
         Action action = changed && active != null && !active.pkg.equals(pkg)
                 ? Action.LEAVE : Action.KEEP;
-        boolean resumeCampus = !changed && options.enhanced && campusForeground() && active == null;
-        if ((changed || resumeCampus) && !recoveringAbandoned
+        boolean resumeCampus = !changed && options.enhanced && campusForeground() && active == null
+                && !jumpState.hasRecentUserClick(pkg, now) && !jumpState.abandonedFrom(pkg);
+        if ((changed || resumeCampus) && !recoveringAbandoned && !userTransition
                 && !BlockEngine.suppressReturnScan(from, back, payment)
                 && scanAllowed(pkg, className) && !scanning(pkg, active, now)) {
             if (changed) {

@@ -6,6 +6,9 @@ import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -21,8 +24,9 @@ final class SplashController {
         boolean canScan();
         AccessibilityNodeInfo getRootInActiveWindow();
         boolean stillActive(String pkg, int windowId);
+        boolean focusedApplication(int windowId);
         ShotFiles.Request testShot(String pkg);
-        boolean dispatchTap(String pkg, int x, int y, Consumer<Boolean> result);
+        boolean dispatchTap(String pkg, int window, SplashScanner.Target target, Consumer<Boolean> result);
         void onSkipped(String pkg, ShotFiles.Request shot);
     }
 
@@ -31,6 +35,25 @@ final class SplashController {
     private final LongSupplier clock;
     private List<Rule> rules = Collections.emptyList();
     private Run active;
+    // 返回校园可能重建 Run，同一系统窗口不能因重开扫描而再次触摸倒计时。
+    // 0 表示已发出或用户已介入。保留原截止时间，避免轮询或重建 Run 重置等待。
+    private final Map<Integer, Long> countdownDeadlines = new HashMap<>();
+
+    void endCampusSession() {
+        countdownDeadlines.clear();
+        campusOpening = -1;
+        unidentifiedRedirect = -1;
+    }
+
+    void resetSession() {
+        stop();
+        endCampusSession();
+        redirectedOpenings.clear();
+    }
+    // 返回后会重建 Run。保留原开屏的窗口编号，不持有系统节点或窗口对象。
+    private int campusOpening = -1;
+    private final LinkedHashSet<Integer> redirectedOpenings = new LinkedHashSet<>();
+    private long unidentifiedRedirect = -1;
 
     SplashController(Host host, Handler handler, LongSupplier clock) {
         this.host = host;
@@ -41,6 +64,50 @@ final class SplashController {
     // 窗口状态机只读取当前轮的包名、有效期和确认时间。
     SplashSession session() {
         return active == null ? null : active.current;
+    }
+
+    void onCampusWindow(String pkg, CharSequence cls, int window) {
+        if (!host.isSpecial(BlockEngine.SPECIAL_PKG)) return;
+        if (BlockEngine.SPECIAL_PKG.equals(pkg)) {
+            if (CampusGuard.named(cls, CampusGuard.SPLASH) || CampusGuard.named(cls, CampusGuard.AD_SPLASH)) {
+                observeOpening(window);
+            } else if (CampusGuard.named(cls, CampusGuard.RELAY) || CampusGuard.named(cls, CampusGuard.LANDING)) {
+                campusRedirect();
+            } else if (CampusGuard.named(cls, CampusGuard.HOME)) {
+                campusOpening = -1;
+                unidentifiedRedirect = -1;
+            }
+        } else if (CampusGuard.systemRelay(pkg, cls) && campusScanning()) {
+            campusRedirect();
+        }
+    }
+
+    private boolean campusScanning() {
+        return active != null && active.current.policy == CampusAdPolicy.INSTANCE;
+    }
+
+    private void observeOpening(int window) {
+        if (window < 0) return;
+        campusOpening = window;
+        // 中转先于可读节点到达时，只对紧接着出现的校园开屏采取保守处理。
+        if (unidentifiedRedirect >= 0) {
+            long age = clock.getAsLong() - unidentifiedRedirect;
+            unidentifiedRedirect = -1;
+            if (age >= 0 && age <= WindowTracker.SPLASH_MS) blockOpening(window);
+        }
+    }
+
+    private void blockOpening(int window) {
+        if (!redirectedOpenings.add(window)) return;
+        if (redirectedOpenings.size() > 8) redirectedOpenings.remove(redirectedOpenings.iterator().next());
+        Log.d(TAG, "campus redirect protected window=" + window);
+    }
+
+    void campusRedirect() {
+        if (!host.isSpecial(BlockEngine.SPECIAL_PKG)) return;
+        if (campusOpening >= 0) blockOpening(campusOpening);
+        else if (campusScanning()) unidentifiedRedirect = clock.getAsLong();
+        if (campusScanning()) stop();
     }
 
     void setRules(List<Rule> rules) {
@@ -61,6 +128,11 @@ final class SplashController {
         active = new Run(new SplashSession(pkg, enterMs, host.isSpecial(pkg)), width, height);
         Log.d(TAG, "poll start " + pkg + " enter=" + enterMs);
         handler.post(active);
+    }
+
+    void userIntervened() {
+        if (campusScanning()) countdownDeadlines.replace(campusOpening, 0L);
+        stop();
     }
 
     void stop() {
@@ -92,6 +164,7 @@ final class SplashController {
         private int tappedWindow;
         private SplashScanner.Target settling;
         private int settlingWindow;
+        private long countdownUntil;
         private final Runnable settleProbe = this::afterSettle;
         private final Runnable confirmProbe = this::confirm;
 
@@ -227,12 +300,28 @@ final class SplashController {
         }
 
         private void applyResult(AccessibilityNodeInfo root, long now, SplashScanner.Target hit) {
+            if (current.policy == CampusAdPolicy.INSTANCE && hit != null) {
+                if (CampusAdPolicy.COUNTDOWN.equals(hit.id)) observeOpening(root.getWindowId());
+                if (redirectedOpenings.contains(root.getWindowId())) return;
+            }
             if (hit != null && hit.coordinate) {
                 tap(root, hit);
                 return;
             }
             switch (current.observe(now, true, hit != null, root.getWindowId())) {
                 case TAP:
+                    if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(hit.id)) {
+                        int window = root.getWindowId();
+                        if (pending != null || window < 0 || !host.isSpecial(current.pkg) || hit.seconds < 2) return;
+                        if (!countdownDeadlines.containsKey(window) && countdownDeadlines.size() >= 32) return;
+                        countdownUntil = countdownDeadlines.computeIfAbsent(window, id -> now + 5000);
+                        if (now >= countdownUntil) return;
+                        settlingWindow = window;
+                        if (hit.seconds > 2) {
+                            waitCountdown(hit);
+                            return;
+                        }
+                    }
                     if (pending == null && current.policy == CampusAdPolicy.INSTANCE
                             && CampusAdPolicy.needsSettle(hit.id)) {
                         if (root.getWindowId() < 0) return;
@@ -262,11 +351,19 @@ final class SplashController {
             }
         }
 
-        // 校园开屏和首页浮层刚出现时可能仍在接管触摸。只保留候选描述，原窗口内重新查证。
+        private void waitCountdown(SplashScanner.Target hit) {
+            if (clock.getAsLong() >= countdownUntil) return;
+            settling = hit;
+            Log.d(TAG, "campus countdown seconds=" + hit.seconds + " window=" + settlingWindow);
+            handler.postDelayed(settleProbe, hit.seconds > 3 ? 500 : 200);
+        }
+
+        // 只保留候选描述，原窗口内重新查证。
         private void afterSettle() {
             if (active != this || settling == null) return;
             SplashScanner.Target candidate = settling;
             settling = null;
+            if (countdownExpired(candidate, clock.getAsLong())) return;
             AccessibilityNodeInfo root = null;
             try {
                 if (!host.canScan() || !host.isSpecial(current.pkg)) return;
@@ -308,6 +405,12 @@ final class SplashController {
                     if (hit == null) {
                         return;
                     }
+                    if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(hit.id)) {
+                        if (windowId != settlingWindow || countdownExpired(hit, clock.getAsLong())
+                                || !host.isSpecial(current.pkg)) return;
+                        if (hit.seconds > 2) waitCountdown(hit);
+                        if (hit.seconds != 2) return;
+                    }
                     if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.AD_CLOSE.equals(hit.id)
                             && (Math.abs(originalHit.x - hit.x) > 8 || Math.abs(originalHit.y - hit.y) > 8)) {
                         return;
@@ -328,8 +431,10 @@ final class SplashController {
                 if (!host.stillActive(current.pkg, windowId) || !host.canScan() || active != this) {
                     return;
                 }
+                if (current.policy == CampusAdPolicy.INSTANCE && (redirectedOpenings.contains(windowId)
+                        || !host.focusedApplication(windowId) || active != this || !host.canScan())) return;
                 long now = clock.getAsLong();
-                if (current.canDispatch(now, hit.coordinate)) {
+                if (current.canDispatch(now, hit.coordinate) && !countdownExpired(hit, now)) {
                     current.shot = shot;
                     tappedWindow = windowId;
                     dispatch(hit, now);
@@ -337,6 +442,11 @@ final class SplashController {
             } finally {
                 fresh.recycle();
             }
+        }
+
+        private boolean countdownExpired(SplashScanner.Target target, long now) {
+            return current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(target.id)
+                    && now >= countdownUntil;
         }
 
         private void dispatch(SplashScanner.Target target, long now) {
@@ -347,13 +457,17 @@ final class SplashController {
                 scheduleCheck(SplashSession.CONFIRM_TIMEOUT_MS);
             }
             try {
-                if (!host.dispatchTap(current.pkg, target.x, target.y, ok -> complete(target, ok))) {
+                if (!host.dispatchTap(current.pkg, tappedWindow, target, ok -> complete(target, ok))) {
                     cancelTap(target);
                     return;
                 }
             } catch (RuntimeException failure) {
                 cancelTap(target);
                 throw failure;
+            }
+            if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(target.id)) {
+                if (active == this) countdownDeadlines.put(tappedWindow, 0L);
+                Log.d(TAG, "campus countdown dispatched seconds=" + target.seconds + " window=" + tappedWindow);
             }
             Log.d(TAG, "gesture " + current.pkg + " at " + target.x + "," + target.y
                     + (current.policy.continuous ? " campusId=" + target.id : "")

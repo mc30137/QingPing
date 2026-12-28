@@ -14,8 +14,14 @@ final class SplashScanner {
         final String id;
         final String keyword;
         final boolean coordinate;
+        final int seconds;
 
         Target(int x, int y, String id, String keyword, boolean coordinate) {
+            this(x, y, id, keyword, coordinate, -1);
+        }
+
+        Target(int x, int y, String id, String keyword, boolean coordinate, int seconds) {
+            this.seconds = seconds;
             this.x = x;
             this.y = y;
             this.id = id;
@@ -342,7 +348,7 @@ final class SplashScanner {
             queries++;
             Target byId = first(root.findAccessibilityNodeInfosByViewId(target.id), null, check);
             if (byId != null) {
-                return new Target(byId.x, byId.y, byId.id, target.keyword, false);
+                return new Target(byId.x, byId.y, byId.id, target.keyword, false, byId.seconds);
             }
         }
         if (target.keyword != null && !target.keyword.isEmpty()) {
@@ -442,7 +448,9 @@ final class SplashScanner {
             return null;
         }
         int x = session.policy.tapX(r, id, text, desc);
-        Target match = new Target(x, r.centerY(), id, keyword, false);
+        int seconds = session.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(id)
+                ? CampusAdPolicy.seconds(r, text, desc) : -1;
+        Target match = new Target(x, r.centerY(), id, keyword, false, seconds);
         return session.suppressed(match) ? null : match;
     }
 

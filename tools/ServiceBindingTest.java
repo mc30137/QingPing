@@ -1,5 +1,12 @@
 package com.qingping.clean;
 
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import javax.tools.ToolProvider;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -12,7 +19,7 @@ public final class ServiceBindingTest {
         checks++;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         ServiceBinding<Object> binding = new ServiceBinding<>();
         List<Boolean> states = new ArrayList<>();
         Object old = new Object(), fresh = new Object();
@@ -34,5 +41,167 @@ public final class ServiceBindingTest {
         binding.observe(page);
         check(states.size() == 4 && states.get(3), "重新进入时立即获取最新状态");
         System.out.println("ServiceBindingTest passed: " + checks);
+        runServiceTests();
+    }
+
+    // test_behavior.py 的固定清单只编译纯 JVM 类。另开临时类目录补齐 Android 接口，
+    // 直接编译生产 ClearScreenService，不复制或重写它的事件分流。
+    private static final String ANDROID = """
+            package android.os;
+            public class Looper {
+                public static Looper getMainLooper() { return null; }
+                public static Looper myLooper() { return null; }
+            }
+            package android.os;
+            public class SystemClock {
+                public static Handler tasks;
+                public static long elapsedRealtime() { return tasks.now(); }
+            }
+            package android.os;
+            public class PowerManager { public boolean isInteractive() { return true; } }
+            package android.app;
+            public class KeyguardManager { public boolean isKeyguardLocked() { return false; } }
+            package android.content;
+            public class Intent {}
+            package android.content;
+            public class SharedPreferences {
+                public interface OnSharedPreferenceChangeListener {
+                    void onSharedPreferenceChanged(SharedPreferences p, String k);
+                }
+                public boolean getBoolean(String k, boolean d) { return d; }
+                public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+                public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+            }
+            package android.content;
+            public class Context {
+                public static final String WINDOW_SERVICE="display", INPUT_METHOD_SERVICE="ime";
+                public Context getApplicationContext() { return this; }
+                public Object getSystemService(String key) { return null; }
+                public <T> T getSystemService(Class<T> type) {
+                    try { return type.getConstructor().newInstance(); }
+                    catch (Exception e) { throw new AssertionError(e); }
+                }
+                public String getString(int id, Object... args) { return ""; }
+            }
+            package android.graphics;
+            public class Path { public void moveTo(float x, float y) {} }
+            package android.util;
+            public class DisplayMetrics { public int widthPixels, heightPixels; }
+            package android.view;
+            public class WindowManager {
+                public WindowManager getDefaultDisplay() { return this; }
+                public void getRealMetrics(android.util.DisplayMetrics metrics) {}
+            }
+            package android.view.inputmethod;
+            public class InputMethodInfo { public String getPackageName() { return ""; } }
+            package android.view.inputmethod;
+            public class InputMethodManager {
+                public java.util.List<InputMethodInfo> getEnabledInputMethodList() { return java.util.List.of(); }
+            }
+            package android.widget;
+            public class Toast {
+                public static final int LENGTH_SHORT=0;
+                public static Toast makeText(Object c, String s, int n) { return new Toast(); }
+                public void show() {}
+            }
+            package android.view.accessibility;
+            public class AccessibilityEvent {
+                public static final int TYPE_VIEW_CLICKED=1, TYPE_WINDOW_STATE_CHANGED=32,
+                        TYPE_WINDOW_CONTENT_CHANGED=2048, TYPE_WINDOWS_CHANGED=4194304;
+                public int type, window;
+                public String pkg, cls;
+                public AccessibilityNodeInfo source;
+                public int getEventType() { return type; }
+                public String getPackageName() { return pkg; }
+                public String getClassName() { return cls; }
+                public int getWindowId() { return window; }
+                public AccessibilityNodeInfo getSource() { return source; }
+            }
+            package android.view.accessibility;
+            public class AccessibilityWindowInfo {
+                public static final int TYPE_APPLICATION=1;
+                public int id, type=1;
+                public boolean active=true, focused=true;
+                public int getId() { return id; }
+                public int getType() { return type; }
+                public boolean isActive() { return active; }
+                public boolean isFocused() { return focused; }
+                public void recycle() {}
+            }
+            package android.accessibilityservice;
+            public class GestureDescription {
+                public static class Builder {
+                    public Builder addStroke(StrokeDescription s) { return this; }
+                    public GestureDescription build() { return new GestureDescription(); }
+                }
+                public static class StrokeDescription {
+                    public StrokeDescription(android.graphics.Path p, int start, int duration) {}
+                }
+            }
+            package android.accessibilityservice;
+            import android.view.accessibility.*;
+            import android.os.Handler;
+            public class AccessibilityService extends android.content.Context {
+                public static final int GLOBAL_ACTION_BACK=1;
+                public static class GestureResultCallback {
+                    public void onCompleted(GestureDescription g) {}
+                    public void onCancelled(GestureDescription g) {}
+                }
+                protected void onServiceConnected() {}
+                public boolean onUnbind(android.content.Intent i) { return false; }
+                public void onDestroy() {}
+                public void onInterrupt() {}
+                public void onAccessibilityEvent(AccessibilityEvent e) {}
+                public AccessibilityNodeInfo getRootInActiveWindow() { throw new AssertionError(); }
+                public java.util.List<AccessibilityWindowInfo> getWindows() { throw new AssertionError(); }
+                public boolean performGlobalAction(int action) { throw new AssertionError(); }
+                public boolean dispatchGesture(GestureDescription g, GestureResultCallback cb, Handler h) {
+                    throw new AssertionError();
+                }
+            }
+            """;
+
+    private static void runServiceTests() throws Exception {
+        Path out = Files.createTempDirectory("qingping-events");
+        try {
+            List<String> args = new ArrayList<>(List.of("-encoding", "UTF-8", "-d", out.toString(),
+                    "app/src/main/java/com/qingping/clean/ClearScreenService.java", "tools/ServiceEventTest.java"));
+            String handler = Files.readString(Path.of("tools/stubs/android/os/Handler.java"))
+                    .replace("public final class Handler {", """
+                            public final class Handler {
+                                public Handler() {}
+                                public Handler(Looper looper) {}
+                                public void removeCallbacksAndMessages(Object token) { tasks.clear(); }
+                                public Runnable next() { return tasks.element().action; }
+                            """);
+            stub(out, args, "Handler", handler);
+            stub(out, args, "Log", Files.readString(Path.of("tools/stubs/android/util/Log.java"))
+                    .replace("public static int warnings;", """
+                            public static int warnings;
+                            public static int i(String tag, String text) { return 0; }
+                            """));
+            // 每段独立声明一个 Android 类型。其余依赖由 ServiceEventTest 的包内替身提供。
+            for (String source : ANDROID.split("(?m)(?=^package )")) {
+                String name = source.split("public (?:class|interface) ")[1].split(" ")[0];
+                stub(out, args, name, source);
+            }
+            if (ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new)) != 0)
+                throw new AssertionError("服务入口编译失败");
+            URL classes = ServiceBindingTest.class.getProtectionDomain().getCodeSource().getLocation();
+            try (URLClassLoader loader = new URLClassLoader(new URL[]{out.toUri().toURL(), classes},
+                    ClassLoader.getPlatformClassLoader())) {
+                loader.loadClass("com.qingping.clean.ServiceEventTest").getMethod("run").invoke(null);
+            }
+        } finally {
+            try (var paths = Files.walk(out)) {
+                for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    private static void stub(Path out, List<String> args, String name, String source) throws IOException {
+        Path file = out.resolve(name + ".java");
+        Files.writeString(file, source);
+        args.add(file.toString());
     }
 }
