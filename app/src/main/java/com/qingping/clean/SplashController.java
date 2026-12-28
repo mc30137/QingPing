@@ -317,6 +317,10 @@ final class SplashController {
                 tap(root, hit);
                 return;
             }
+            if (pending != null && !host.focusedApplication(root.getWindowId())) {
+                current.observe(now, false, false);
+                return;
+            }
             switch (current.observe(now, true, hit != null, root.getWindowId())) {
                 case TAP:
                     if (current.policy == CampusAdPolicy.INSTANCE && CampusAdPolicy.COUNTDOWN.equals(hit.id)) {
@@ -435,13 +439,14 @@ final class SplashController {
                 }
                 ShotFiles.Request shot = current.shot;
                 if (shot == null && verifiable) {
+                    if (!host.focusedApplication(windowId) || active != this) return;
                     shot = host.testShot(current.pkg);
                 }
                 if (!host.stillActive(current.pkg, windowId) || !host.canScan() || active != this) {
                     return;
                 }
-                if (current.policy == CampusAdPolicy.INSTANCE && (redirectedOpenings.contains(windowId)
-                        || !host.focusedApplication(windowId) || active != this || !host.canScan())) return;
+                if (current.policy == CampusAdPolicy.INSTANCE && redirectedOpenings.contains(windowId)) return;
+                if (!host.focusedApplication(windowId) || active != this || !host.canScan()) return;
                 long now = clock.getAsLong();
                 if (current.canDispatch(now, hit.coordinate) && !countdownExpired(hit, now)) {
                     current.shot = shot;

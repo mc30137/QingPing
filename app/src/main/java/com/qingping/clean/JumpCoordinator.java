@@ -72,7 +72,7 @@ final class JumpCoordinator {
 
     void start(String from, String target, String reason, long now, boolean campusRetry, int window) {
         begin(new JumpController(from, target, reason, now, campusRetry, -1));
-        if (active.campusSource()) initialWindow = window;
+        initialWindow = window;
         check();
     }
 
@@ -215,9 +215,9 @@ final class JumpCoordinator {
             if (expire(current, now)) return;
             switch (current.observe(now, fg, root == null ? -1 : root.getWindowId())) {
                 case BACK:
-                    if (current.campusSource() && (root.getWindowId() < 0
+                    if (root.getWindowId() < 0
                             || (!attempted && initialWindow >= 0 && root.getWindowId() != initialWindow)
-                            || SplashScanner.inputFocused(root))) {
+                            || SplashScanner.inputFocused(root)) {
                         if (active == current) cancel();
                         return;
                     }
@@ -225,7 +225,7 @@ final class JumpCoordinator {
                     dispatch(current, root.getWindowId());
                     break;
                 case CONFIRM:
-                    if (current.campusSource() && !verified(current, current.from, root.getWindowId())) {
+                    if (!verified(current, current.from, root.getWindowId())) {
                         if (active == current) cancel();
                         return;
                     }
@@ -267,7 +267,7 @@ final class JumpCoordinator {
     private boolean verified(JumpController current, String pkg, int windowId) {
         if (windowId < 0 || !host.stillActive(pkg, windowId) || active != current) return false;
         // 根查询可能阻塞。最后独立核实交互窗口，不能对已抢焦的系统页执行全局 BACK。
-        if (current.campusSource() && !host.focusedApplication(windowId)) return false;
+        if (!host.focusedApplication(windowId)) return false;
         return active == current && allowed(current) && active == current;
     }
 

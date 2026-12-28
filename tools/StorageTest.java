@@ -79,6 +79,9 @@ public final class StorageTest {
 
     private static void counters(StatsDb stats) {
         check(stats.summary().today == 0, "新库");
+        stats.record("bad", 0, null, null, START, ZONE);
+        stats.record("bad", StatsDb.TYPE_SKIP, null, null, -1, ZONE);
+        check(stats.allEvents().isEmpty() && matches(stats.summary(), 0, 0, 0, 0), "非法事件不写库");
         SQLiteDatabase db = stats.getWritableDatabase();
         for (int i = 0; i < 501; i++) {
             stats.record("test", StatsDb.TYPE_SKIP, null, null, START + i, ZONE);
@@ -213,7 +216,7 @@ public final class StorageTest {
         String header = "\uFEFF时间,应用,包名,类型,方式\n";
         check(content.startsWith(header), "CSV 编码及表头");
         check(content.contains("\"名,\"\"称\",\"one\",\"跳过开屏\",\"\"\n")
-                && content.endsWith("\"two\",\"拦截跳转\",\"a,\nb\"\n"), "CSV 转义和空字段");
+                && content.endsWith("\"two\",\"拦截跳转\",\"a, b\"\n"), "CSV 转义和空字段");
         try {
             StatsCsv.write(dir, events, pkg -> {
                 if ("two".equals(pkg)) throw new IllegalStateException("expected");

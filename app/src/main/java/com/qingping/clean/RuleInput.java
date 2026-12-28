@@ -5,7 +5,7 @@ import java.util.regex.PatternSyntaxException;
 
 /** 新规则的表单校验。已保存的旧规则仍由 RuleStore 兼容读取。 */
 final class RuleInput {
-    enum Error { TYPE, SPECIAL, SCOPE, EMPTY, XY, PERCENT, REGEX, DELAY }
+    enum Error { FORMAT, TYPE, SPECIAL, SCOPE, EMPTY, XY, PERCENT, REGEX, DELAY }
 
     final Rule rule;
     final Error error;
@@ -21,8 +21,23 @@ final class RuleInput {
         return new RuleInput(null, error, null);
     }
 
+    static boolean singleLine(String s, int limit) {
+        if (s == null || s.length() > limit) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isISOControl(c) || c == 0xfeff || c == 0xfffd || c == 0x2028 || c == 0x2029
+                    || Character.isLowSurrogate(c)) return false;
+            if (Character.isHighSurrogate(c)
+                    && (++i == s.length() || !Character.isLowSurrogate(s.charAt(i)))) return false;
+        }
+        return true;
+    }
+
     static RuleInput parse(int type, String pkg, String value, String delayText) {
         if (type < Rule.TYPE_TEXT || type > Rule.TYPE_SPECIAL_PKG) return invalid(Error.TYPE);
+        if (!singleLine(pkg, 255) || !singleLine(value, 4096) || !singleLine(delayText, 32)) {
+            return invalid(Error.FORMAT);
+        }
         pkg = pkg.trim();
         if (pkg.isEmpty()) pkg = Rule.ANY;
         if (!Rule.validScope(type, pkg)) {

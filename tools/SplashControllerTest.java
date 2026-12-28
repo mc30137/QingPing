@@ -513,8 +513,8 @@ public final class SplashControllerTest {
             generic.start();
             generic.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 91);
             generic.controller.campusRedirect();
-            check(generic.windowChecks == 0 && generic.gestures.size() == 1
-                    && generic.controller.session() != null, "通用开屏和未开启增强不受影响 " + pkg);
+            check(generic.windowChecks > 0 && generic.gestures.isEmpty()
+                    && generic.controller.session() != null, "通用开屏和未开启增强也须核实焦点 " + pkg);
         }
     }
 

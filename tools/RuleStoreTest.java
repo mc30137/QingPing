@@ -87,6 +87,24 @@ final class RuleStoreTest extends ContextWrapper {
         RuleStore.ensureDefaults(this);
         check(RuleStore.custom(this).size() == 1 && RuleStore.custom(this).get(0).type == Rule.TYPE_SPECIAL_PKG,
                 "只补尚未初始化的增强");
+        StringBuilder batch = new StringBuilder("[");
+        for (int i = 0; i < 1000; i++) {
+            if (i > 0) batch.append(',');
+            batch.append("{\"id\":").append(i).append(",\"pkg\":\"same.app\",\"type\":1,\"value\":\"skip\"}");
+        }
+        saved.put(Prefs.K_RULES, batch.append(']').toString());
+        check(RuleStore.custom(this).size() == 1000 && RuleStore.remove(this, 42)
+                && RuleStore.custom(this).size() == 999, "同包多规则往返");
+        for (String bad : new String[]{"", "[", "[{}]", "[null]", batch.substring(0, batch.length() - 1), "[]x", "[[[]]]",
+                "[" + new String(new char[1024 * 1024]) + "]"}) {
+            saved.clear();
+            saved.put(Prefs.K_RULES, bad);
+            int before = writes;
+            RuleStore.ensureDefaults(this);
+            check(!RuleStore.add(this, new Rule("*", Rule.TYPE_ID, "skip", 0, false))
+                    && !RuleStore.remove(this, 1) && before == writes
+                    && bad.equals(saved.get(Prefs.K_RULES)), "坏数据禁止改写");
+        }
         saved.clear();
         saved.put(Prefs.K_DEFAULT_SPECIAL_RULE, true);
         RuleStore.ensureDefaults(this);

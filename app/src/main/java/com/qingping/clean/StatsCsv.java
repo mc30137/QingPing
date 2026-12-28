@@ -25,6 +25,9 @@ final class StatsCsv {
             try (BufferedWriter writer = Files.newBufferedWriter(temp.toPath(), StandardCharsets.UTF_8)) {
                 writer.write("\uFEFF时间,应用,包名,类型,方式\n");
                 for (StatsDb.Event event : events) {
+                    if (!StatsDb.validEvent(event.pkg, event.type, event.atMs)) {
+                        throw new IOException("无效统计明细");
+                    }
                     writer.write(field(format.format(new Date(event.atMs))) + ","
                             + field(label.apply(event.pkg)) + "," + field(event.pkg) + ","
                             + field(event.type == StatsDb.TYPE_JUMP ? "拦截跳转" : "跳过开屏") + ","
@@ -38,7 +41,22 @@ final class StatsCsv {
         }
     }
 
-    private static String field(String value) {
-        return "\"" + (value == null ? "" : value.replace("\"", "\"\"")) + "\"";
+    private static String field(String value) throws IOException {
+        if (value == null) return "\"\"";
+        if (value.length() > 65536) throw new IOException("统计字段过长");
+        StringBuilder text = new StringBuilder(value.length() + 2);
+        text.append('"');
+        boolean leading = true;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029') c = ' ';
+            if (leading && !Character.isSpaceChar(c) && Character.getType(c) != Character.FORMAT) {
+                if ("=+-@＝＋－＠".indexOf(c) >= 0) text.insert(1, '\'');
+                leading = false;
+            }
+            if (c == '"') text.append('"');
+            text.append(c);
+        }
+        return text.append('"').toString();
     }
 }

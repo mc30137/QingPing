@@ -114,7 +114,7 @@ public class ClearScreenService extends AccessibilityService
     }
 
     private void onScreenOff() {
-        windows.jumpState().clearCampusReturn();
+        windows.jumpState().clearAutomation();
         windows.campus.clear();
         cancelActions();
     }
@@ -200,6 +200,11 @@ public class ClearScreenService extends AccessibilityService
                         windows.recoverOwner(pkg, now);
                     }
                 }
+                return;
+            }
+            if (screen.screenOff()) return;
+            if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !interactive()) {
+                cancelActions();
                 return;
             }
             if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
@@ -359,6 +364,7 @@ public class ClearScreenService extends AccessibilityService
             return false;
         }
         if (!pkg.equals(pendingCampusTarget)) {
+            if (!interactive()) return false;
             clearCampusCheck();
             pendingCampusTarget = pkg;
             long token = generation;
@@ -446,6 +452,13 @@ public class ClearScreenService extends AccessibilityService
         if (jump.onWindowState(pkg, cls, window, now)) {
             return true;
         }
+        // 分屏后台 Activity 也会发状态事件，不能据此把它当成下一次跳转的来源。
+        if (!pkg.equals(windows.currentPkg()) && !BlockEngine.isExcluded(pkg)
+                && !focusedApplication(window)) {
+            if (windows.campusTarget(pkg)) splash.campusRedirect();
+            cancelActions();
+            return true;
+        }
         WindowTracker.Options options = new WindowTracker.Options(
                 Prefs.bool(this, Prefs.K_JUMP, true), Prefs.bool(this, Prefs.K_STRICT, false),
                 Prefs.bool(this, Prefs.K_SHAKE, true), isSpecial(BlockEngine.SPECIAL_PKG));
@@ -478,7 +491,7 @@ public class ClearScreenService extends AccessibilityService
             case BLOCK:
                 if (BlockEngine.SPECIAL_PKG.equals(change.from)) splash.campusRedirect();
                 cancelActions();
-                if (BlockEngine.SPECIAL_PKG.equals(change.from) && window < 0) return true;
+                if (window < 0) return true;
                 if (change.decision == BlockEngine.Decision.CAMPUS_REPEAT) {
                     jump.startRepeat(pkg, window, now);
                     return true;

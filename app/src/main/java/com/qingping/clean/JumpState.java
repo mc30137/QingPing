@@ -82,10 +82,16 @@ final class JumpState {
         return true;
     }
 
-    void resetSession() {
+    void clearAutomation() {
         clearCampusReturn();
         clearShake(null);
-        userChainPkg = userClickPkg = autoClickPkg = autoId = null;
+        autoClickPkg = autoId = null;
+        autoClickAt = autoWindow = -1;
+    }
+
+    void resetSession() {
+        clearAutomation();
+        userChainPkg = userClickPkg = null;
     }
 
     boolean hasRecentAutoClick(String from, long now) {

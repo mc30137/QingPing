@@ -70,7 +70,10 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
             toast(message(input));
             return;
         }
-        RuleStore.add(this, input.rule);
+        if (!RuleStore.add(this, input.rule)) {
+            toast(getString(R.string.rule_error_store));
+            return;
+        }
         etValue.setText("");
         toast(getString(R.string.rule_added));
         refresh();
@@ -78,6 +81,7 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
 
     private String message(RuleInput input) {
         switch (input.error) {
+            case FORMAT: return getString(R.string.rule_error_format);
             case SPECIAL: return getString(R.string.rule_error_special, Rule.SPECIAL_PKG);
             case SCOPE: return getString(R.string.rule_error_scope);
             case EMPTY: return getString(R.string.rule_error_empty);
@@ -123,7 +127,7 @@ public class RulesActivity extends Activity implements AdapterView.OnItemLongCli
                 .setTitle(R.string.rule_delete)
                 .setMessage(getString(R.string.rule_delete_message, typeName(r.type), r.pkg, r.value))
                 .setPositiveButton(R.string.action_delete, (d, w) -> {
-                    RuleStore.remove(this, r.id);
+                    if (!RuleStore.remove(this, r.id)) toast(getString(R.string.rule_error_store));
                     refresh();
                 })
                 .setNegativeButton(android.R.string.cancel, null)

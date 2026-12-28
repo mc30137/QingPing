@@ -20,7 +20,7 @@ import java.util.function.BooleanSupplier;
 
 import static android.view.accessibility.AccessibilityEvent.*;
 
-/** T8。所有窗口、点击和内容变化都经过真实服务入口，仅读取内部状态做断言。 */
+/** T8 / T9。所有窗口、点击和内容变化都经过真实服务入口，仅读取内部状态做断言。 */
 public final class ServiceEventTest {
     private static final String CAMPUS = BlockEngine.SPECIAL_PKG;
     private static final String WALLET = "com.eg.android.AlipayGphone";
@@ -469,6 +469,8 @@ public final class ServiceEventTest {
             p.stopped(null, 2, 2, 0, false, null);
             check(!next.state.takeCampusReturn(WALLET, next.tasks.now()), "不继承补救");
             next.show(CAMPUS, CampusGuard.SPLASH, 1);
+            // 窗口列表已切到新目标，活动根仍暂不可读。
+            next.root(FISH, "AdDetail", 17);
             next.root = null;
             next.event(TYPE_WINDOW_STATE_CHANGED, FISH, "AdDetail", 17, null);
             next.root(FISH, "AdDetail", 17);
@@ -584,7 +586,164 @@ public final class ServiceEventTest {
         }
     }
 
+    private static void splitTap() {
+        for (int mode = 0; mode < 4; mode++) {
+            Phone p = new Phone();
+            String pkg = "org.example.reader";
+            p.root(pkg, "SplashActivity", 5);
+            AccessibilityNodeInfo button = new AccessibilityNodeInfo();
+            button.pkg = pkg;
+            button.windowId = 5;
+            button.parent = p.root;
+            button.text = "跳过";
+            button.x = 800; button.y = 80; button.w = 120; button.h = 50;
+            p.root.children.add(button);
+            AccessibilityWindowInfo other = new AccessibilityWindowInfo();
+            other.id = 6;
+            other.type = mode == 2 ? 3 : 1;
+            other.active = mode == 1;
+            other.focused = mode == 2 || mode == 3;
+            p.window.focused = mode != 3;
+            p.list = List.of(other, p.window);
+            p.event(TYPE_WINDOW_STATE_CHANGED, pkg, "SplashActivity", 5, null);
+            p.event(TYPE_WINDOWS_CHANGED, pkg, "", 5, null);
+            p.tasks.advance(100);
+            check(p.gestures.size() == (mode == 0 ? 1 : 0), "画中画、分屏、浮层点击 " + mode);
+        }
+    }
+
+    private static void backgroundSource() {
+        Phone p = new Phone();
+        p.show(FISH, "Detail", 2);
+        AccessibilityWindowInfo pip = new AccessibilityWindowInfo();
+        pip.id = 1;
+        pip.active = pip.focused = false;
+        p.list = List.of(pip, p.window);
+        p.event(TYPE_WINDOW_STATE_CHANGED, CAMPUS, CampusGuard.SPLASH, 1, null);
+        check(FISH.equals(p.tracker.currentPkg()), "后台校园不能成为来源");
+        p.event(TYPE_WINDOW_STATE_CHANGED, FISH, "Detail", 2, null);
+        p.tasks.advance(3001);
+        check(p.backs == 0 && p.jumps == 0, "分屏前台重复事件不能误返回");
+    }
+
+    private static void splitBack() {
+        for (String from : List.of(CAMPUS, "org.example.reader")) {
+            Phone p = new Phone();
+            p.show(from, "SplashActivity", 1);
+            p.root(FISH, "Detail", 2);
+            AccessibilityWindowInfo overlay = new AccessibilityWindowInfo();
+            overlay.id = 3;
+            overlay.type = 3;
+            p.duringShot = () -> p.list = List.of(p.window, overlay);
+            p.event(TYPE_WINDOW_STATE_CHANGED, FISH, "Detail", 2, null);
+            p.tasks.advance(1600);
+            check(p.backs == 0 && p.jumps == 0 && !p.coordinator.isActive(), "截屏期间浮层抢焦 " + from);
+        }
+    }
+
+    private static void instantLock() {
+        for (String dest : List.of(CAMPUS, "com.miui.home")) {
+            Phone p = campus();
+            p.show(VIDEO, "Detail", 2);
+            check(p.backs == 1, "熄屏前首按");
+            ScreenReceiver screen = p.field("screen", ScreenReceiver.class);
+            screen.sleep();
+            p.event(TYPE_WINDOW_CONTENT_CHANGED, FISH, "View", 3, null);
+            check(p.tasks.size() == 0 && !p.coordinator.isActive(), "黑屏内容事件不能重排补查");
+            screen.dark = false;
+            android.app.KeyguardManager.locked = true;
+            try {
+                p.show(FISH, "Detail", 3);
+                check(!screen.unlock.getAsBoolean() && CAMPUS.equals(p.tracker.currentPkg()), "锁屏事件隔离");
+            } finally {
+                android.app.KeyguardManager.locked = false;
+            }
+            p.tasks.advance(1);
+            p.show(dest, "HomeActivity", 4);
+            check(p.state.inCooldown(CAMPUS, p.tasks.now()), "瞬解不能提前解除冷却");
+            p.tasks.advance(3001);
+            check(p.backs == 1 && p.jumps == 0 && !p.coordinator.isActive()
+                    && !p.state.inCooldown(CAMPUS, p.tasks.now()), "解锁无迟到补按 " + dest);
+        }
+    }
+
+    private static void lockedContent() {
+        Phone p = new Phone();
+        p.countdown(1, 2);
+        check(p.gestures.size() == 1 && p.state.hasRecentAutoClick(CAMPUS, p.tasks.now()), "熄屏前触摸");
+        ScreenReceiver screen = p.field("screen", ScreenReceiver.class);
+        screen.sleep();
+        check(!p.state.hasRecentAutoClick(CAMPUS, p.tasks.now()), "撤销旧触摸热区和回声");
+        screen.dark = false;
+        android.app.KeyguardManager.locked = true;
+        try {
+            p.root(FISH, "Detail", 2);
+            p.event(TYPE_WINDOW_CONTENT_CHANGED, FISH, "View", 2, null);
+        } finally {
+            android.app.KeyguardManager.locked = false;
+        }
+        p.tasks.advance(251);
+        p.stopped(CAMPUS, 0, 0, 1, false, null);
+    }
+
+    private static void storm() {
+        Phone p = campus();
+        p.show(VIDEO, "Detail", 2);
+        int initialReads = p.reads;
+        for (int i = 0; i < 500; i++) {
+            p.event(TYPE_WINDOW_CONTENT_CHANGED, i % 2 == 0 ? VIDEO : FISH, "View", 2, null);
+            p.event(TYPE_WINDOW_STATE_CHANGED, VIDEO, "Detail", 2, null);
+            if (i % 25 == 0) p.tasks.advance(1);
+            check(p.backs == 1 && p.tasks.size() <= 1 && CAMPUS.equals(p.tracker.currentPkg())
+                    && p.state.inCooldown(CAMPUS, p.tasks.now()), "风暴不重入 " + i);
+        }
+        check(p.reads == initialReads, "重复事件不额外查根");
+        p.click(VIDEO, 2, "manual");
+        p.tasks.advance(3100);
+        p.stopped(CAMPUS, 1, 0, 0, false, VIDEO);
+    }
+
+    private static void chooserChain() {
+        for (String relay : List.of(CLONE, "com.android.intentresolver")) {
+            for (String target : List.of(WALLET, "com.taobao.taobao")) {
+                Phone p = campus();
+                p.show(relay, "ResolverActivity", 2);
+                p.show(target, "Detail", 3);
+                check(p.backs == 0 && target.equals(p.tracker.currentPkg()), "人工选择 " + relay);
+                p.show(CAMPUS, CampusGuard.SPLASH, 4);
+                p.click(CAMPUS, 4, "manual");
+                p.tasks.advance(1);
+                p.show(target.equals(WALLET) ? VIDEO : FISH, "Detail", 5);
+                p.tasks.advance(2000);
+                check(p.backs == 0 && p.jumps == 0 && p.gestures.isEmpty(), "选择后回跳再接管");
+            }
+        }
+    }
+
+    private static void manualBoundary() {
+        for (String target : List.of(FISH, VIDEO)) {
+            for (int dt : new int[]{1299, 1300, 1301}) {
+                Phone p = campus();
+                p.show(CLONE, "Chooser", 6);
+                p.show(target.equals(VIDEO) ? WALLET : "com.taobao.taobao", "Detail", 7);
+                p.show(CAMPUS, CampusGuard.SPLASH, 8);
+                p.click(CAMPUS, 8, "manual");
+                p.tasks.advance(dt);
+                p.show(target, "Detail", 2);
+                check(p.backs == (dt < 1300 ? 0 : 1), "人工宽限 " + dt + target);
+            }
+        }
+    }
+
     public static void run() {
+        splitTap();
+        backgroundSource();
+        splitBack();
+        instantLock();
+        lockedContent();
+        storm();
+        chooserChain();
+        manualBoundary();
         auditShortWindowAndUserTakeover();
         repeatSensitiveFallthrough();
         firstCrossPackageFocusLoss();
@@ -601,7 +760,7 @@ public final class ServiceEventTest {
         rebindDuringRepeat();
         boundaries();
         check(Log.warnings == 2, "仅两次故意注入的异常 " + Log.warnings);
-        System.out.println("ServiceEventTest passed: " + checks + " (14 scenarios + boundaries)");
+        System.out.println("ServiceEventTest passed: " + checks + " (22 scenarios + boundaries)");
     }
 }
 
@@ -616,11 +775,15 @@ class StatsRecorder {
     }
 }
 class ScreenReceiver {
-    ScreenReceiver(Runnable off, BooleanSupplier unlock) {}
+    final Runnable off;
+    final BooleanSupplier unlock;
+    boolean dark;
+    ScreenReceiver(Runnable off, BooleanSupplier unlock) { this.off = off; this.unlock = unlock; }
+    void sleep() { dark = true; off.run(); }
     void register(Object c) {}
     void clear() {}
     void close(Object c) {}
-    boolean screenOff() { return false; }
+    boolean screenOff() { return dark; }
 }
 class Prefs {
     static final String K_JUMP="jump", K_SKIP="skip", K_SHAKE="shake", K_STRICT="strict",
