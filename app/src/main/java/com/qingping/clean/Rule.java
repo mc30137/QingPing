@@ -41,16 +41,17 @@ public final class Rule {
         return ANY.equals(pkg) || (target != null && target.equalsIgnoreCase(pkg));
     }
 
-    /** 文字规则用正则；用户写了非法正则时退化为字面量，避免服务崩溃。 */
+    /** 存储校验与匹配共用编译结果。异常输入不参与匹配或读改写。 */
     public Pattern pattern() {
         if (type != TYPE_TEXT) {
             return null;
         }
         if (pattern == null) {
+            if (!builtin && !RuleInput.boundedRegex(value)) return null;
             try {
                 pattern = Pattern.compile(value, Pattern.CASE_INSENSITIVE);
             } catch (PatternSyntaxException e) {
-                pattern = Pattern.compile(Pattern.quote(value), Pattern.CASE_INSENSITIVE);
+                return null;
             }
         }
         return pattern;

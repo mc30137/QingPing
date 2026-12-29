@@ -7,6 +7,7 @@ import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -16,7 +17,7 @@ import java.util.function.BooleanSupplier;
 final class ScreenReceiver extends BroadcastReceiver implements UnlockController.Tasks {
     private static final String TAG = "QingPing";
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final UnlockController unlock = new UnlockController(this);
+    private UnlockController unlock = new UnlockController(this);
     private final Runnable cancelActions;
     private final BooleanSupplier probe;
     private boolean registered;
@@ -47,11 +48,20 @@ final class ScreenReceiver extends BroadcastReceiver implements UnlockController
     }
 
     void close(Context context) {
-        clear();
+        unlock.cancelPending();
+        unlock = new UnlockController(this);
         if (registered) {
-            context.unregisterReceiver(this);
             registered = false;
+            try {
+                context.unregisterReceiver(this);
+            } catch (IllegalArgumentException e) {
+                Log.w(TAG, "screen receiver already removed", e);
+            }
         }
+    }
+
+    void cancelPending() {
+        unlock.cancelPending();
     }
 
     boolean screenOff() {
@@ -60,13 +70,19 @@ final class ScreenReceiver extends BroadcastReceiver implements UnlockController
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (!registered || intent == null) return;
         String action = intent.getAction();
         long now = SystemClock.elapsedRealtime();
         if (Intent.ACTION_SCREEN_OFF.equals(action)) {
             unlock.onScreenOff(now);
             cancelActions.run();
             Log.d(TAG, "screen off");
-        } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+            return;
+        }
+        // 上一轮亮屏/解锁可能晚于新一轮熄屏到达，不能提前耗掉熄屏时长。
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if (power == null || !power.isInteractive()) return;
+        if (Intent.ACTION_SCREEN_ON.equals(action)) {
             unlock.onScreenOn(now);
             Log.d(TAG, "screen on");
         } else if (Intent.ACTION_USER_PRESENT.equals(action)) {

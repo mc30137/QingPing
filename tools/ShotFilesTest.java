@@ -2,6 +2,7 @@ package com.qingping.clean;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -12,6 +13,56 @@ public final class ShotFilesTest {
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
         checks++;
+    }
+
+    private static void boundaries(ShotFiles files, File dir, Path root) throws Exception {
+        check(ShotFiles.validSize(1440, 3200) && ShotFiles.validSize(4096, 4096)
+                && !ShotFiles.validSize(4097, 4096) && !ShotFiles.validSize(1, 8193)
+                && !ShotFiles.validSize(0, 1) && !ShotFiles.validSize(Integer.MAX_VALUE, 2),
+                "截图尺寸和像素预算");
+        Path outside = Files.write(root.resolve("QP_other.jpg"), new byte[]{42});
+        Path folder = Files.createDirectory(dir.toPath().resolve("QP_folder.jpg"));
+        Path pending = dir.toPath().resolve("QP_pending.tmp");
+        Path link = dir.toPath().resolve("QP_link.jpg");
+        Path alias = root.resolve("alias");
+        try {
+            check(ShotFiles.open(dir, outside.toString()) == null
+                    && ShotFiles.open(dir, dir.toPath().resolve("../QP_other.jpg").toString()) == null
+                    && ShotFiles.open(dir, folder.toString()) == null
+                    && ShotFiles.open(dir, dir.toPath().resolve("other.jpg").toString()) == null
+                    && ShotFiles.open(dir, null) == null, "拒绝越界、目录和非截图");
+            Files.createLink(pending, outside);
+            ShotFiles.Request request = files.request("pkg".repeat(200));
+            check(files.save(dir, request, out -> { out.write(1); return true; })
+                    && Files.readAllBytes(outside)[0] == 42, "临时文件硬链接不截断原文件");
+            try (FileChannel image = ShotFiles.open(dir, files.resolve(dir, request).getAbsolutePath())) {
+                check(image != null && image.size() == 1, "只读直接子文件");
+            }
+            check(files.clear(dir) == 1 && Files.isDirectory(folder), "非普通文件不删除");
+            try {
+                Files.createSymbolicLink(link, outside);
+                Files.createSymbolicLink(alias, dir.toPath());
+            } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) {
+                System.out.println("ShotFilesTest symlink skipped: " + unavailable.getMessage());
+                return;
+            }
+            check(ShotFiles.open(dir, link.toString()) == null && files.clear(dir) == 0
+                    && Files.isSymbolicLink(link), "不跟随截图链接");
+            try {
+                files.clear(alias.toFile());
+                throw new AssertionError("不能进入链接目录清理");
+            } catch (IOException expected) {
+                check(Files.exists(outside), "目录外文件保留");
+            }
+            try {
+                files.save(alias.toFile(), request, out -> true);
+                throw new AssertionError("不能向链接目录保存");
+            } catch (IOException expected) {
+                check(!files.resolve(dir, request).exists(), "链接目录无写入");
+            }
+        } finally {
+            for (Path p : new Path[]{alias, link, pending, folder, outside}) Files.deleteIfExists(p);
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -56,6 +107,7 @@ public final class ShotFilesTest {
             check(files.clear(dir) == 60 && dir.list().length == 1 && Files.exists(other),
                     "清理只删除清屏截图");
             check(files.clear(dir) == 0, "重复清空");
+            boundaries(files, dir, root);
             try {
                 files.clear(null);
                 throw new AssertionError("存储不可用误报清空成功");

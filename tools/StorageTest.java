@@ -120,8 +120,8 @@ public final class StorageTest {
     }
 
     private static List<StatsDb.ShotLog> longList(StatsDb stats, File dir) {
-        String existing = new File(dir, "sample.jpg").getPath();
-        String missing = new File(dir, "missing.jpg").getPath();
+        String existing = new File(dir, "QP_sample.jpg").getPath();
+        String missing = new File(dir, "QP_missing.jpg").getPath();
         for (int i = 0; i < 105; i++) {
             stats.record("row" + i, StatsDb.TYPE_SKIP, null,
                     i % 2 == 0 ? existing : missing, START, ZONE);
@@ -133,6 +133,36 @@ public final class StorageTest {
         check(matches(stats.summary(), 105, 0, 105, 105), "首页汇总不受日志上限影响");
         stats.close();
         return logs;
+    }
+
+    private static void overflow(StatsDb stats) {
+        SQLiteDatabase db = stats.getWritableDatabase();
+        db.execSQL("INSERT INTO stats(pkg,skip,jump) VALUES('full',9223372036854775806,1)");
+        stats.record("full", StatsDb.TYPE_SKIP, null, null, START, ZONE);
+        check(stats.snapshot(true).rows.get(0).total == Long.MAX_VALUE && stats.allEvents().isEmpty()
+                && stats.summary().today == 0, "包内合计越界回滚");
+        db.execSQL("INSERT INTO daily_stats VALUES(?,9223372036854775807)", new Object[]{TODAY.toEpochDay()});
+        stats.record("extra", StatsDb.TYPE_SKIP, null, null, START, ZONE);
+        check(stats.summary().today == Long.MAX_VALUE && stats.summary().apps == 1 && stats.allEvents().isEmpty(),
+                "日计数溢出回滚应用汇总");
+        db.execSQL("UPDATE daily_stats SET total = total + 1");
+        try {
+            stats.snapshot(false);
+            throw new AssertionError("REAL 日计数不能截断");
+        } catch (IllegalStateException expected) {}
+        db.execSQL("DELETE FROM daily_stats");
+        db.execSQL("INSERT INTO stats(pkg,skip) VALUES('negative',-1)");
+        try {
+            stats.summary();
+            throw new AssertionError("负数不能被其余计数掩盖");
+        } catch (IllegalStateException expected) {}
+        db.execSQL("INSERT INTO events(pkg,type,at_ms) VALUES('bad',4294967297,0)");
+        try {
+            stats.allEvents();
+            throw new AssertionError("越界类型不能截成跳过");
+        } catch (ArithmeticException expected) {}
+        check(stats.clear(), "清理隔离数据");
+        stats.close();
     }
 
     private static void reuse(ShotLoader loader, List<StatsDb.ShotLog> logs, Runnable done)
@@ -169,12 +199,12 @@ public final class StorageTest {
     }
 
     private static void images(File dir, List<StatsDb.ShotLog> logs) throws Exception {
-        File file = new File(dir, "sample.jpg");
+        File file = new File(dir, "QP_sample.jpg");
         try (FileOutputStream out = new FileOutputStream(file)) {
             Bitmap source = Bitmap.createBitmap(128, 256, Bitmap.Config.ARGB_8888);
             check(source.compress(Bitmap.CompressFormat.JPEG, 90, out), "生成测试图");
         }
-        ShotLoader loader = new ShotLoader();
+        ShotLoader loader = new ShotLoader(() -> dir);
         reuse(loader, logs, () -> {
             loader.reset();
             preview(loader, file);
@@ -184,7 +214,7 @@ public final class StorageTest {
     private static void preview(ShotLoader loader, File file) {
         Object row = new Object();
         String path = file.getPath();
-        String missing = new File(file.getParentFile(), "missing.jpg").getPath();
+        String missing = new File(file.getParentFile(), "QP_missing.jpg").getPath();
         loader.load(row, path, false, image -> { throw new AssertionError("刷新后回填"); });
         loader.reset();
         loader.load(row, missing, false, image -> { throw new AssertionError("复用后回填"); });
@@ -249,6 +279,7 @@ public final class StorageTest {
         migration(stats, path, 2, false);
         migration(stats, path, 2, true);
         counters(stats);
+        overflow(stats);
         csv(dir);
         List<StatsDb.ShotLog> logs = longList(stats, dir);
         System.out.println("Storage and rules passed: " + checks);

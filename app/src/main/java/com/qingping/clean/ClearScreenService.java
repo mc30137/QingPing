@@ -78,7 +78,7 @@ public class ClearScreenService extends AccessibilityService
     protected void onServiceConnected() {
         super.onServiceConnected();
         ClearScreenService previous = BINDING.current();
-        if (previous != null && previous != this) previous.resetSession();
+        if (previous != null && previous != this) previous.releaseSession();
         resetSession();
         BINDING.connect(this);
         shotCapture = new ShotCapture(this);
@@ -140,13 +140,18 @@ public class ClearScreenService extends AccessibilityService
         jump.endCampusSession();
         splash.resetSession();
         windows.resetSession();
-        screen.clear();
+        screen.cancelPending();
         mainHandler.removeCallbacksAndMessages(null);
     }
 
-    private void disconnect() {
+    private void releaseSession() {
         resetSession();
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(ruleListener);
+        screen.close(this);
+    }
+
+    private void disconnect() {
+        releaseSession();
         BINDING.disconnect(this);
     }
 
@@ -166,7 +171,6 @@ public class ClearScreenService extends AccessibilityService
     @Override
     public void onDestroy() {
         disconnect();
-        screen.close(this);
         super.onDestroy();
     }
 

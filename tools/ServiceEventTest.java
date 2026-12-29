@@ -463,7 +463,9 @@ public final class ServiceEventTest {
             if (mode == 0) p.onUnbind(null);
             if (mode == 1) p.onInterrupt();
             Phone next = mode == 2 ? new Phone() : p;
+            if (mode != 1) check(!p.field("screen", ScreenReceiver.class).registered, "旧绑定释放屏幕广播");
             if (mode == 0) next.onServiceConnected();
+            check(next.field("screen", ScreenReceiver.class).registered, "当前绑定监听屏幕广播");
             stale.run();
             p.tasks.advance(100);
             p.stopped(null, 2, 2, 0, false, null);
@@ -780,9 +782,10 @@ class ScreenReceiver {
     boolean dark;
     ScreenReceiver(Runnable off, BooleanSupplier unlock) { this.off = off; this.unlock = unlock; }
     void sleep() { dark = true; off.run(); }
-    void register(Object c) {}
-    void clear() {}
-    void close(Object c) {}
+    boolean registered;
+    void register(Object c) { registered = true; }
+    void cancelPending() {}
+    void close(Object c) { registered = false; }
     boolean screenOff() { return dark; }
 }
 class Prefs {

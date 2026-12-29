@@ -109,6 +109,7 @@ public final class ShotCapture {
     @android.annotation.TargetApi(Build.VERSION_CODES.R)
     private void save(ShotFiles.Request request, HardwareBuffer buffer, ColorSpace color)
             throws IOException {
+        if (!ShotFiles.validSize(buffer.getWidth(), buffer.getHeight())) return;
         Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, color);
         if (hardware == null) return;
         try {

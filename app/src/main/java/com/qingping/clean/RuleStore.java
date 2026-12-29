@@ -41,8 +41,13 @@ public final class RuleStore {
 
     /** 规则和各自的一次性标记同批提交。已删除的默认规则不能随下次启动恢复。 */
     static void ensureDefaults(Context c) {
-        boolean image = !Prefs.bool(c, Prefs.K_DEFAULT_IMG_RULE, false);
-        boolean special = !Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false);
+        boolean image, special;
+        try {
+            image = !Prefs.bool(c, Prefs.K_DEFAULT_IMG_RULE, false);
+            special = !Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false);
+        } catch (ClassCastException badMarker) {
+            return;
+        }
         if (!image && !special) return;
         List<Rule> list = read(c);
         if (list == null) return;
@@ -139,14 +144,7 @@ public final class RuleStore {
         in.endObject();
         if (!keys.contains("id")) return null;
         Rule rule = new Rule(id, pkg, type, value, delay, false);
-        return valid(rule) ? rule : null;
-    }
-
-    private static boolean valid(Rule rule) {
-        return rule.type >= Rule.TYPE_TEXT && rule.type <= Rule.TYPE_SPECIAL_PKG
-                && RuleInput.singleLine(rule.pkg, 255) && !rule.pkg.isEmpty()
-                && Rule.validScope(rule.type, rule.pkg)
-                && RuleInput.singleLine(rule.value, 4096) && !rule.value.isEmpty();
+        return RuleInput.validStored(rule) ? rule : null;
     }
 
     public static List<Rule> all(Context c) {
@@ -184,7 +182,10 @@ public final class RuleStore {
     }
 
     public static void clear(Context c) {
-        Prefs.setStr(c, Prefs.K_RULES, "[]");
+        // 坏数据会阻止首次初始化。用户确认清空后也不能在下次启动重新添加默认坐标。
+        Prefs.sp(c).edit().putString(Prefs.K_RULES, "[]")
+                .putBoolean(Prefs.K_DEFAULT_IMG_RULE, true)
+                .putBoolean(Prefs.K_DEFAULT_SPECIAL_RULE, true).apply();
     }
 
     private static String encode(List<Rule> list) {
@@ -193,7 +194,7 @@ public final class RuleStore {
         try {
             Set<Long> ids = new HashSet<>();
             for (Rule r : list) {
-                if (!valid(r) || !ids.add(r.id)) return null;
+                if (!RuleInput.validStored(r) || !ids.add(r.id)) return null;
                 arr.put(toJson(r));
             }
             String result = arr.toString();

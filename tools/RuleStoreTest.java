@@ -95,7 +95,17 @@ final class RuleStoreTest extends ContextWrapper {
         saved.put(Prefs.K_RULES, batch.append(']').toString());
         check(RuleStore.custom(this).size() == 1000 && RuleStore.remove(this, 42)
                 && RuleStore.custom(this).size() == 999, "同包多规则往返");
+        String legacy = "{\"value\":\"skip\",\"type\":1,\"id\":-7,\"pkg\":\"*\"}";
+        saved.put(Prefs.K_RULES, "[" + legacy + "]");
+        Rule old = RuleStore.custom(this).get(0);
+        check(old.delayMs == 0 && old.id == -7, "旧规则字段乱序、负 ID 和缺省延迟");
         for (String bad : new String[]{"", "[", "[{}]", "[null]", batch.substring(0, batch.length() - 1), "[]x", "[[[]]]",
+                "[" + legacy + "," + legacy + "]",
+                "[" + legacy.replace("}", ",\"delay\":-1}") + "]",
+                "[" + legacy.replace("}", ",\"delay\":10001}") + "]",
+                "[{\"id\":5,\"pkg\":\"*\",\"type\":0,\"value\":\"(a?){99999999}\"}]",
+                "[{\"id\":5,\"pkg\":\"*\",\"type\":0,\"value\":\"(\"}]",
+                "[{\"id\":5,\"pkg\":\"p\",\"type\":3,\"value\":\"1001,0\"}]",
                 "[" + new String(new char[1024 * 1024]) + "]"}) {
             saved.clear();
             saved.put(Prefs.K_RULES, bad);
@@ -105,6 +115,14 @@ final class RuleStoreTest extends ContextWrapper {
                     && !RuleStore.remove(this, 1) && before == writes
                     && bad.equals(saved.get(Prefs.K_RULES)), "坏数据禁止改写");
         }
+        RuleStore.clear(this);
+        RuleStore.ensureDefaults(this);
+        check(RuleStore.custom(this).isEmpty(), "显式清空坏数据后不恢复默认坐标");
+        saved.clear();
+        saved.put(Prefs.K_DEFAULT_IMG_RULE, "false");
+        int before = writes;
+        RuleStore.ensureDefaults(this);
+        check(writes == before, "默认标记类型错误不崩溃不重写");
         saved.clear();
         saved.put(Prefs.K_DEFAULT_SPECIAL_RULE, true);
         RuleStore.ensureDefaults(this);

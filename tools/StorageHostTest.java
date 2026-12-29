@@ -50,6 +50,14 @@ public final class StorageHostTest {
         check(Files.readAllLines(csv).size() == 1);
         Files.write(csv, new byte[]{(byte) 0xe4, (byte) 0xb8});
         byte[] original = Files.readAllBytes(csv);
+        Path stale = dir.resolve("qingping_stats.csv.tmp");
+        Files.createLink(stale, csv);
+        try {
+            StatsCsv.write(dir.toFile(), List.of(new StatsDb.Event("x", 1, -1, "")), pkg -> pkg);
+            throw new AssertionError();
+        } catch (IOException expected) {
+            check(Arrays.equals(original, Files.readAllBytes(csv)) && !Files.exists(stale));
+        }
         for (int mode = 0; mode < 6; mode++) {
             final int fault = mode;
             int[] reads = {0};
@@ -69,6 +77,9 @@ public final class StorageHostTest {
                 check(!Files.exists(dir.resolve("qingping_stats.csv.tmp")));
             }
         }
+        String format = new String(Character.toChars(0xE0001));
+        StatsCsv.write(dir.toFile(), List.of(new StatsDb.Event("pkg", 1, 1, "ok")), pkg -> format + "=1");
+        check(Files.readString(csv).contains("\"'" + format + "=1\""));
         StatsCsv.write(dir.toFile(), rows, pkg -> "\ufeff\t=-名,\"称");
     }
 }
