@@ -86,32 +86,56 @@ public final class StormTest {
     }
 
     private static void staleSamePackage() {
-        Phone p = new Phone();
-        p.show(C, "Reader", 7);
-        p.tasks.advance(13000);
-        p.event(TYPE_WINDOW_STATE_CHANGED, C, "Background", 8, null);
-        p.show("com.android.chrome", "Browser", 9);
-        check(p.backs == 0, "同包后台窗口不能续期 1200 ms 瞬时拦截");
+        for (int mode = 0; mode < 5; mode++) {
+            Phone p = new Phone();
+            p.show(C, "Reader", 7);
+            p.tasks.advance(13000);
+            if (mode == 1) p.window.id = 8; // 列表领先活动根
+            if (mode == 2) p.root.windowId = 8; // 活动根领先列表
+            if (mode >= 3) p.root(C, "Detail", 8);
+            if (mode == 3) p.window.focused = false;
+            p.event(TYPE_WINDOW_STATE_CHANGED, C, "Detail", 8, null);
+            p.show("com.android.chrome", "Browser", 9);
+            check(p.backs == (mode == 4 ? 1 : 0), "仅真实同包前台可续期 1200 ms 瞬时拦截 " + mode);
+        }
     }
 
     private static void staleLauncher() {
-        Phone p = new Phone();
-        p.countdown(41, 2);
-        p.event(TYPE_WINDOW_STATE_CHANGED, "com.miui.home", "Launcher", 99, null);
-        p.countdown(41, 2);
-        check(p.gestures.size() == 1, "后台桌面事件不能清空校园倒计时去重");
+        for (String pkg : List.of("com.miui.home", "com.android.settings")) {
+            Phone p = new Phone();
+            p.countdown(41, 2);
+            p.event(TYPE_WINDOW_STATE_CHANGED, pkg, "Main", 99, null);
+            check(A.equals(p.tracker.currentPkg()), "后台系统页不能接管来源 " + pkg);
+            p.countdown(41, 2);
+            check(p.gestures.size() == 1 && A.equals(p.tracker.currentPkg()), "后台系统页不能清空校园去重 " + pkg);
+            p.show(pkg, "Main", 99);
+            check(pkg.equals(p.tracker.currentPkg()) && p.backs == 0, "真实系统页仅切换归属 " + pkg);
+            p.show(A, CampusGuard.HOME, 40);
+            p.countdown(41, 2);
+            p.tasks.advance(500);
+            check(p.gestures.size() == 2, "真实离开后新会话允许编号复用 " + pkg);
+        }
     }
 
     private static void cooldownProbe() {
-        Phone p = new Phone();
-        p.start();
-        p.show(B, "Detail", 2);
-        p.show(A, CampusGuard.HOME, 3);
-        p.tasks.advance(1499);
-        p.root(B, "Detail", 4);
-        p.event(TYPE_WINDOW_CONTENT_CHANGED, B, "View", 4, null);
-        p.tasks.advance(250);
-        check(p.backs == 1 && p.jumps == 1, "冷却内的层级证据不能延迟到过期后触发");
+        for (int type : new int[]{TYPE_WINDOW_CONTENT_CHANGED, TYPE_WINDOWS_CHANGED}) {
+            for (int age : new int[]{1499, 1500, 1501}) {
+                Phone p = new Phone();
+                p.start();
+                p.show(B, "Detail", 2);
+                p.show(A, CampusGuard.HOME, 3);
+                p.tasks.advance(age);
+                p.root(B, "Detail", 4);
+                p.onList = () -> {
+                    p.onList = null;
+                    p.tasks.block(2); // 焦点查询可能跨越冷却截止时间
+                };
+                p.event(type, B, "View", 4, null);
+                p.tasks.advance(250);
+                check(p.backs == (age < 1500 ? 1 : 2) && p.jumps == 1 && A.equals(p.tracker.currentPkg()),
+                        "按事件到达时的冷却判定 " + type + "/" + age);
+            }
+        }
     }
 
     private static void staleButton() {
@@ -355,6 +379,19 @@ public final class StormTest {
     }
 
     private static void rateStorm() {
+        for (int age : new int[]{119, 120, 121}) {
+            Phone p = new Phone();
+            p.show(C, "Reader", 7);
+            p.tasks.advance(13000);
+            p.show(C, "Reader", 7);
+            int reads = p.reads;
+            p.tasks.advance(age);
+            p.show(C, "Reader", 7);
+            check(p.reads - reads == (age < 120 ? 0 : 1), "普通重复事件查根边界 " + age);
+            p.tasks.advance(1201 - age);
+            p.show("com.android.chrome", "Browser", 9);
+            check(p.backs == (age < 120 ? 0 : 1), "被合并的事件不能续期 " + age);
+        }
         for (int hz : new int[]{50, 100, 200}) {
             for (String target : List.of(B, D)) {
                 Phone p = new Phone();

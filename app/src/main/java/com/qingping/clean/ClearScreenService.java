@@ -127,6 +127,7 @@ public class ClearScreenService extends AccessibilityService
     }
 
     private void cancelActions() {
+        lastOrdinaryWindow = -1;
         splash.stop();
         cancelReturn();
     }
@@ -138,6 +139,7 @@ public class ClearScreenService extends AccessibilityService
 
     private void resetSession() {
         generation++;
+        lastOrdinaryWindow = -1;
         cancelReturn();
         jump.endCampusSession();
         splash.resetSession();
@@ -220,7 +222,7 @@ public class ClearScreenService extends AccessibilityService
             }
             if (screen.predatesWake(event.getEventTime())) return;
             if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && pkg != null) {
-                queueCampusCheck(pkg, event.getWindowId());
+                queueCampusCheck(pkg, event.getWindowId(), now);
             }
             if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
                 onWindowsChanged(now);
@@ -296,7 +298,7 @@ public class ClearScreenService extends AccessibilityService
 
     private void onWindowsChanged(long now) {
         if (!windows.protectedWindow() && !screen.screenOff() && !jump.isActive() && windows.dueForProbe(now)) {
-            probeForeground(false);
+            probeForeground(false, now);
         }
     }
 
@@ -305,11 +307,11 @@ public class ClearScreenService extends AccessibilityService
             Log.d(TAG, "unlock waiting for interactive window");
             return false;
         }
-        return probeForeground(true);
+        return probeForeground(true, SystemClock.elapsedRealtime());
     }
 
     /** 只探测活跃窗口。探测成功或已有开屏窗口时，解锁调度器可取消其余探测。 */
-    private boolean probeForeground(boolean unlock) {
+    private boolean probeForeground(boolean unlock, long eventAt) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             if (unlock) {
@@ -347,7 +349,7 @@ public class ClearScreenService extends AccessibilityService
             if (windows.campusForeground() && isSpecial(fg) && Prefs.bool(this, Prefs.K_JUMP, true)) {
                 windows.campus.enter(now);
             }
-        } else if (queueCampusCheck(fg, window) || !windows.onWindowsChanged(fg, cls, now, splash.session())) {
+        } else if (queueCampusCheck(fg, window, eventAt) || !windows.onWindowsChanged(fg, cls, now, splash.session())) {
             return false;
         }
         Log.d(TAG, (unlock ? "screen unlock" : "windows changed") + " -> reenter " + fg);
@@ -367,25 +369,26 @@ public class ClearScreenService extends AccessibilityService
         campusCheck = null;
     }
 
-    private boolean queueCampusCheck(String pkg, int window) {
+    private boolean queueCampusCheck(String pkg, int window, long eventAt) {
         if (window < 0 || jump.isActive() || !windows.campusTarget(pkg) || !isSpecial(BlockEngine.SPECIAL_PKG)
                 || windows.jumpState().isAbandoned(windows.currentPkg(), pkg)
-                || windows.jumpState().hasRecentUserClick(windows.currentPkg(), SystemClock.elapsedRealtime())
+                || windows.jumpState().hasRecentUserClick(windows.currentPkg(), eventAt)
                 || !Prefs.bool(this, Prefs.K_JUMP, true)) {
             return false;
         }
+        // 冷却内的层级证据既不能等到过期再补按，也不能落入通用补扫。
+        if (windows.jumpState().inCooldown(windows.currentPkg(), eventAt)) return true;
         if (!pkg.equals(pendingCampusTarget) || window != pendingCampusWindow) {
             if (!interactive()) return false;
             clearCampusCheck();
             pendingCampusTarget = pkg;
             pendingCampusWindow = window;
-            long queuedAt = SystemClock.elapsedRealtime();
             long token = generation;
             campusCheck = new Runnable() {
                 @Override public void run() {
                     if (this != campusCheck || generation != token) return;
                     try {
-                        checkCampusTarget(token, window, queuedAt);
+                        checkCampusTarget(token, window, eventAt);
                     } catch (RuntimeException failure) {
                         Log.w(TAG, "campus check failed", failure);
                     }
@@ -396,7 +399,7 @@ public class ClearScreenService extends AccessibilityService
         return true;
     }
 
-    private void checkCampusTarget(long token, int expectedWindow, long queuedAt) {
+    private void checkCampusTarget(long token, int expectedWindow, long eventAt) {
         String target = pendingCampusTarget;
         clearCampusCheck();
         if (target == null || BINDING.current() != this || jump.isActive() || !interactive()
@@ -404,7 +407,7 @@ public class ClearScreenService extends AccessibilityService
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (now < queuedAt || now - queuedAt >= BlockEngine.BLOCK_COOLDOWN_MS
+        if (now < eventAt || now - eventAt >= BlockEngine.BLOCK_COOLDOWN_MS
                 || windows.jumpState().hasRecentUserClick(target, now)) return;
         BlockEngine.Decision d = BlockEngine.onWindowSwitch(BlockEngine.SPECIAL_PKG, target,
                 0, now, Prefs.bool(this, Prefs.K_JUMP, true), false, false, true,
@@ -430,9 +433,13 @@ public class ClearScreenService extends AccessibilityService
                 || windows.jumpState().hasRecentUserClick(windows.currentPkg(), SystemClock.elapsedRealtime())) return;
         splash.campusRedirect();
         splash.stop();
-        jump.start(BlockEngine.SPECIAL_PKG, target, d.reason, queuedAt,
+        jump.start(BlockEngine.SPECIAL_PKG, target, d.reason, eventAt,
                 windows.campusRetry(target, now, Prefs.bool(this, Prefs.K_SHAKE, true)), window);
     }
+
+    private int lastOrdinaryWindow = -1;
+    private String lastOrdinaryClass;
+    private long lastOrdinaryAt;
 
     private boolean onWindowStateChanged(AccessibilityEvent event, String pkg, long now) {
         if (isInputMethod(pkg)) {
@@ -476,11 +483,16 @@ public class ClearScreenService extends AccessibilityService
             cancelActions();
             return true;
         }
+        if (!verified && pkg.equals(windows.currentPkg())) {
+            // 普通窗口的重复状态只丢弃，不续期、不复用焦点。返回监控和敏感事件已优先处理。
+            if (!windows.campusForeground() && window >= 0 && window == lastOrdinaryWindow
+                    && lastOrdinaryClass.contentEquals(cls) && now >= lastOrdinaryAt
+                    && now - lastOrdinaryAt < 120) return true;
+            if (!matchesForeground(pkg, window, RootUse.OWNER)) return true;
+        }
         WindowTracker.Options options = new WindowTracker.Options(
                 Prefs.bool(this, Prefs.K_JUMP, true), Prefs.bool(this, Prefs.K_STRICT, false),
                 Prefs.bool(this, Prefs.K_SHAKE, true), isSpecial(BlockEngine.SPECIAL_PKG));
-        if (!verified && windows.campusForeground() && pkg.equals(windows.currentPkg())
-                && !matchesForeground(pkg, window, RootUse.OWNER)) return true;
         switch (windows.campusWindow(pkg, cls, window, now, options)) {
             case RELAY:
                 Log.d(TAG, "campus ad relay window=" + window);
@@ -498,8 +510,15 @@ public class ClearScreenService extends AccessibilityService
         }
         // 已拦截的目标允许等待滞后的根，但不能仅凭旧焦点列表把未拦截的包提交为来源。
         WindowTracker.Change change = windows.onState(pkg, cls, now, splash.session(), options,
-                () -> verified || BlockEngine.isExcluded(pkg) || matchesForeground(pkg, window, RootUse.OWNER));
+                () -> verified || matchesForeground(pkg, window, RootUse.STATE_OWNER));
         if (!redirect && change.action != WindowTracker.Action.IGNORE) splash.onCampusWindow(pkg, cls, window);
+        if (change.action == WindowTracker.Action.KEEP && !windows.campusForeground()) {
+            lastOrdinaryWindow = window;
+            lastOrdinaryClass = cls.toString();
+            lastOrdinaryAt = now;
+        } else {
+            lastOrdinaryWindow = -1;
+        }
         if (change.action != WindowTracker.Action.IGNORE) {
             clearCampusCheck();
             if (BlockEngine.SPECIAL_PKG.equals(change.from) && !windows.campusForeground()) endCampusSession();
@@ -663,7 +682,7 @@ public class ClearScreenService extends AccessibilityService
         }
     }
 
-    private enum RootUse { ACTION, OWNER, SENSITIVE_OWNER }
+    private enum RootUse { ACTION, OWNER, STATE_OWNER, SENSITIVE_OWNER }
 
     private boolean matchesForeground(String pkg, int window, RootUse use) {
         return interactive() && window >= 0 && matchesRoot(pkg, window, use)
@@ -687,8 +706,9 @@ public class ClearScreenService extends AccessibilityService
                 return false;
             }
             if (use == RootUse.SENSITIVE_OWNER) return true;
-            // 桌面可恢复归属，永不能作为 BACK 或手势目标。
-            if (use == RootUse.OWNER && BlockEngine.isLauncher(pkg)) {
+            // 排除应用只能提交已核实的普通归属。受保护状态的恢复仍仅对桌面例外。
+            if ((use == RootUse.STATE_OWNER && BlockEngine.isExcluded(pkg))
+                    || (use == RootUse.OWNER && BlockEngine.isLauncher(pkg))) {
                 return !BlockEngine.isPaymentOrAuthWindow(pkg, root.getClassName());
             }
             return BlockEngine.canAct(pkg, pkg, root.getClassName()) && !SplashScanner.inputFocused(root);
