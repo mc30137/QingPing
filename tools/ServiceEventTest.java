@@ -1,6 +1,7 @@
 package com.qingping.clean;
 
 import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -16,7 +17,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
 
 import static android.view.accessibility.AccessibilityEvent.*;
 
@@ -62,7 +62,12 @@ public final class ServiceEventTest {
 
         Phone() {
             SystemClock.tasks = tasks;
+            SystemClock.sleepMs = 0;
             onServiceConnected();
+        }
+
+        void broadcast(String action) {
+            receiver.onReceive(this, new Intent(action));
         }
 
         @Override public AccessibilityNodeInfo getRootInActiveWindow() {
@@ -463,9 +468,9 @@ public final class ServiceEventTest {
             if (mode == 0) p.onUnbind(null);
             if (mode == 1) p.onInterrupt();
             Phone next = mode == 2 ? new Phone() : p;
-            if (mode != 1) check(!p.field("screen", ScreenReceiver.class).registered, "旧绑定释放屏幕广播");
+            if (mode != 1) check(p.receiver == null, "旧绑定释放屏幕广播");
             if (mode == 0) next.onServiceConnected();
-            check(next.field("screen", ScreenReceiver.class).registered, "当前绑定监听屏幕广播");
+            check(next.receiver == next.field("screen", ScreenReceiver.class), "当前绑定监听屏幕广播");
             stale.run();
             p.tasks.advance(100);
             p.stopped(null, 2, 2, 0, false, null);
@@ -649,14 +654,14 @@ public final class ServiceEventTest {
             p.show(VIDEO, "Detail", 2);
             check(p.backs == 1, "熄屏前首按");
             ScreenReceiver screen = p.field("screen", ScreenReceiver.class);
-            screen.sleep();
+            p.broadcast(Intent.ACTION_SCREEN_OFF);
             p.event(TYPE_WINDOW_CONTENT_CHANGED, FISH, "View", 3, null);
             check(p.tasks.size() == 0 && !p.coordinator.isActive(), "黑屏内容事件不能重排补查");
-            screen.dark = false;
+            p.broadcast(Intent.ACTION_SCREEN_ON);
             android.app.KeyguardManager.locked = true;
             try {
                 p.show(FISH, "Detail", 3);
-                check(!screen.unlock.getAsBoolean() && CAMPUS.equals(p.tracker.currentPkg()), "锁屏事件隔离");
+                check(!screen.probe() && CAMPUS.equals(p.tracker.currentPkg()), "锁屏事件隔离");
             } finally {
                 android.app.KeyguardManager.locked = false;
             }
@@ -673,10 +678,9 @@ public final class ServiceEventTest {
         Phone p = new Phone();
         p.countdown(1, 2);
         check(p.gestures.size() == 1 && p.state.hasRecentAutoClick(CAMPUS, p.tasks.now()), "熄屏前触摸");
-        ScreenReceiver screen = p.field("screen", ScreenReceiver.class);
-        screen.sleep();
+        p.broadcast(Intent.ACTION_SCREEN_OFF);
         check(!p.state.hasRecentAutoClick(CAMPUS, p.tasks.now()), "撤销旧触摸热区和回声");
-        screen.dark = false;
+        p.broadcast(Intent.ACTION_SCREEN_ON);
         android.app.KeyguardManager.locked = true;
         try {
             p.root(FISH, "Detail", 2);
@@ -775,18 +779,6 @@ class StatsRecorder {
         if (type == StatsDb.TYPE_JUMP) phone.jumps++;
         else phone.skips++;
     }
-}
-class ScreenReceiver {
-    final Runnable off;
-    final BooleanSupplier unlock;
-    boolean dark;
-    ScreenReceiver(Runnable off, BooleanSupplier unlock) { this.off = off; this.unlock = unlock; }
-    void sleep() { dark = true; off.run(); }
-    boolean registered;
-    void register(Object c) { registered = true; }
-    void cancelPending() {}
-    void close(Object c) { registered = false; }
-    boolean screenOff() { return dark; }
 }
 class Prefs {
     static final String K_JUMP="jump", K_SKIP="skip", K_SHAKE="shake", K_STRICT="strict",

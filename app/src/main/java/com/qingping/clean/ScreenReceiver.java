@@ -21,6 +21,7 @@ final class ScreenReceiver extends BroadcastReceiver implements UnlockController
     private final Runnable cancelActions;
     private final BooleanSupplier probe;
     private boolean registered;
+    private long wakeUptime = -1;
 
     ScreenReceiver(Runnable cancelActions, BooleanSupplier probe) {
         this.cancelActions = cancelActions;
@@ -68,6 +69,11 @@ final class ScreenReceiver extends BroadcastReceiver implements UnlockController
         return unlock.screenOff();
     }
 
+    // AccessibilityEvent 的时间基准与 Handler 一致，不包含深睡时间。
+    boolean predatesWake(long eventUptime) {
+        return wakeUptime >= 0 && eventUptime <= wakeUptime;
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (!registered || intent == null) return;
@@ -82,6 +88,10 @@ final class ScreenReceiver extends BroadcastReceiver implements UnlockController
         // 上一轮亮屏/解锁可能晚于新一轮熄屏到达，不能提前耗掉熄屏时长。
         PowerManager power = context.getSystemService(PowerManager.class);
         if (power == null || !power.isInteractive()) return;
+        if (unlock.screenOff() && (Intent.ACTION_SCREEN_ON.equals(action)
+                || Intent.ACTION_USER_PRESENT.equals(action))) {
+            wakeUptime = SystemClock.uptimeMillis();
+        }
         if (Intent.ACTION_SCREEN_ON.equals(action)) {
             unlock.onScreenOn(now);
             Log.d(TAG, "screen on");

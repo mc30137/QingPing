@@ -50,19 +50,39 @@ public final class ServiceBindingTest {
             package android.os;
             public class Looper {
                 public static Looper getMainLooper() { return null; }
-                public static Looper myLooper() { return null; }
+                public static boolean worker;
+                public static Looper myLooper() { return worker ? new Looper() : null; }
             }
             package android.os;
             public class SystemClock {
                 public static Handler tasks;
-                public static long elapsedRealtime() { return tasks.now(); }
+                public static long sleepMs;
+                public static long uptimeMillis() { return tasks.now(); }
+                public static long elapsedRealtime() { return uptimeMillis() + sleepMs; }
             }
             package android.os;
-            public class PowerManager { public boolean isInteractive() { return true; } }
+            public class PowerManager {
+                public static boolean interactive = true;
+                public boolean isInteractive() { return interactive; }
+            }
+            package android.os;
+            public class Build {
+                public static class VERSION { public static int SDK_INT = 34; }
+                public static class VERSION_CODES { public static final int TIRAMISU = 33; }
+            }
             package android.app;
             public class KeyguardManager { public static boolean locked; public boolean isKeyguardLocked() { return locked; } }
             package android.content;
-            public class Intent {}
+            public class Intent {
+                public static final String ACTION_SCREEN_OFF="off", ACTION_SCREEN_ON="on", ACTION_USER_PRESENT="present";
+                private final String action;
+                public Intent(String action) { this.action = action; }
+                public String getAction() { return action; }
+            }
+            package android.content;
+            public class IntentFilter { public void addAction(String action) {} }
+            package android.content;
+            public class BroadcastReceiver { public void onReceive(Context context, Intent intent) {} }
             package android.content;
             public class SharedPreferences {
                 public interface OnSharedPreferenceChangeListener {
@@ -74,6 +94,10 @@ public final class ServiceBindingTest {
             }
             package android.content;
             public class Context {
+                public static final int RECEIVER_NOT_EXPORTED = 4;
+                public BroadcastReceiver receiver;
+                public void registerReceiver(BroadcastReceiver r, IntentFilter f, int... flags) { receiver = r; }
+                public void unregisterReceiver(BroadcastReceiver r) { if (r == receiver) receiver = null; }
                 public static final String WINDOW_SERVICE="display", INPUT_METHOD_SERVICE="ime";
                 public Context getApplicationContext() { return this; }
                 public Object getSystemService(String key) { return null; }
@@ -109,6 +133,8 @@ public final class ServiceBindingTest {
                 public static final int TYPE_VIEW_CLICKED=1, TYPE_WINDOW_STATE_CHANGED=32,
                         TYPE_WINDOW_CONTENT_CHANGED=2048, TYPE_WINDOWS_CHANGED=4194304;
                 public int type, window;
+                public long time = android.os.SystemClock.uptimeMillis();
+                public long getEventTime() { return time; }
                 public String pkg, cls;
                 public AccessibilityNodeInfo source;
                 public int getEventType() { return type; }
@@ -121,6 +147,8 @@ public final class ServiceBindingTest {
             public class AccessibilityWindowInfo {
                 public static final int TYPE_APPLICATION=1;
                 public int id, type=1;
+                public int display;
+                public int getDisplayId() { return display; }
                 public boolean active=true, focused=true;
                 public int getId() { return id; }
                 public int getType() { return type; }
@@ -165,7 +193,9 @@ public final class ServiceBindingTest {
         Path out = Files.createTempDirectory("qingping-events");
         try {
             List<String> args = new ArrayList<>(List.of("-encoding", "UTF-8", "-d", out.toString(),
-                    "app/src/main/java/com/qingping/clean/ClearScreenService.java", "tools/ServiceEventTest.java"));
+                    "app/src/main/java/com/qingping/clean/ClearScreenService.java",
+                    "app/src/main/java/com/qingping/clean/ScreenReceiver.java",
+                    "tools/ServiceEventTest.java", "tools/StormTest.java"));
             String handler = Files.readString(Path.of("tools/stubs/android/os/Handler.java"))
                     .replace("public final class Handler {", """
                             public final class Handler {
@@ -191,6 +221,7 @@ public final class ServiceBindingTest {
             try (URLClassLoader loader = new URLClassLoader(new URL[]{out.toUri().toURL(), classes},
                     ClassLoader.getPlatformClassLoader())) {
                 loader.loadClass("com.qingping.clean.ServiceEventTest").getMethod("run").invoke(null);
+                loader.loadClass("com.qingping.clean.StormTest").getMethod("run").invoke(null);
             }
         } finally {
             try (var paths = Files.walk(out)) {

@@ -317,9 +317,19 @@ final class SplashController {
                 tap(root, hit);
                 return;
             }
-            if (pending != null && !host.focusedApplication(root.getWindowId())) {
-                current.observe(now, false, false);
-                return;
+            if (pending != null) {
+                boolean reliable = host.stillActive(current.pkg, root.getWindowId())
+                        && host.focusedApplication(root.getWindowId()) && host.canScan();
+                if (active != this) return;
+                now = clock.getAsLong();
+                if (current.confirmationExpired(now)) {
+                    cancelTap(pending);
+                    return;
+                }
+                if (!reliable) {
+                    current.observe(now, false, false);
+                    return;
+                }
             }
             switch (current.observe(now, true, hit != null, root.getWindowId())) {
                 case TAP:
@@ -327,7 +337,8 @@ final class SplashController {
                         int window = root.getWindowId();
                         if (pending != null || window < 0 || !host.isSpecial(current.pkg) || hit.seconds < 2) return;
                         if (!countdownDeadlines.containsKey(window) && countdownDeadlines.size() >= 32) return;
-                        countdownUntil = countdownDeadlines.computeIfAbsent(window, id -> now + 5000);
+                        long deadline = now + 5000;
+                        countdownUntil = countdownDeadlines.computeIfAbsent(window, id -> deadline);
                         if (now >= countdownUntil) return;
                         settlingWindow = window;
                         if (hit.seconds > 2) {

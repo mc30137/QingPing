@@ -1,5 +1,8 @@
 package com.qingping.clean;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /**
  * 跳转判定与返回的包级交互状态。
  * 所有时间戳均按包名归属并使用 -1 表示未设置，避免跨包污染与时间回退误判。
@@ -13,8 +16,8 @@ final class JumpState {
     private long autoClickAt = -1;
     private String shakePkg;
     private long shakeAt = -1;
-    private String cooldownPkg;
-    private long cooldownAt = -1;
+    // 其他来源也可能在 1500 ms 内尝试 BACK，不能覆盖前一个来源的冷却。
+    private final Map<String, Long> cooldowns = new HashMap<>();
     private String campusReturnedTarget;
     private boolean campusLandingSeen;
 
@@ -130,9 +133,9 @@ final class JumpState {
         if (!validText(from)) {
             return;
         }
-        cooldownPkg = from;
+        cooldowns.values().removeIf(at -> now - at >= BlockEngine.BLOCK_COOLDOWN_MS);
+        cooldowns.put(from, now);
         clearCampusReturn();
-        cooldownAt = now;
     }
 
     void markJumpBlocked(String from, long now) {
@@ -142,7 +145,8 @@ final class JumpState {
     }
 
     boolean inCooldown(String from, long now) {
-        return within(from, cooldownPkg, cooldownAt, now, BlockEngine.BLOCK_COOLDOWN_MS);
+        Long at = cooldowns.get(from);
+        return at != null && at >= 0 && now >= at && now - at < BlockEngine.BLOCK_COOLDOWN_MS;
     }
 
     void markAbandoned(String from, String target, long now) {
