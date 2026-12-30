@@ -15,7 +15,7 @@ ANDROID = SDK / "platforms/android-34/android.jar"
 
 
 def compile_test(out):
-    classes = ["StatsDb", "StatsCsv", "RowLoader", "ShotLoader", "RuleStore", "Rule", "RuleInput",
+    classes = ["StatsDb", "StatsCsv", "RowLoader", "ShotLoader", "ShotFiles", "RuleStore", "Rule", "RuleInput",
                "Prefs", "RuleMatcher", "BlockEngine", "JumpState"]
     sources = [SRC / (name + ".java") for name in classes]
     sources.extend([TOOLS / "StorageTest.java", TOOLS / "RuleStoreTest.java"])
@@ -53,7 +53,7 @@ def run_test(serial, jar):
                         "app_process", "/system/bin", "com.qingping.clean.StorageTest", remote],
                        timeout=60, check=True)
     finally:
-        files = ["qingping_stats.csv", "qingping_stats.csv.tmp", "test.jar", "sample.jpg",
+        files = ["qingping_stats.csv", "qingping_stats.csv.tmp", "test.jar", "QP_sample.jpg",
                  "test.db", "test.db-journal", "test.db-wal", "test.db-shm"]
         subprocess.run([*adb, "shell", "rm", "-f", *[remote + "/" + f for f in files]], check=True)
         subprocess.run([*adb, "shell", "rmdir", remote], check=True)

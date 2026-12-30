@@ -119,15 +119,18 @@ final class JumpCoordinator {
         cancel();
     }
 
-    boolean cancelChangedRepeat(String pkg, int window) {
+    // 控件等被过滤的状态事件只能撤销资格，不能作为新的补按证据。
+    void onIgnoredState(String pkg, int window) {
+        if (active == null || !active.target.equals(pkg)) return;
+        active.noteTargetWindow(window);
+        cancelChangedRepeat(pkg, window);
+    }
+
+    private boolean cancelChangedRepeat(String pkg, int window) {
         if (active == null || !active.repeat() || active.wasSent() || !active.target.equals(pkg)
                 || active.matchesRepeat(window)) return false;
         cancel();
         return true;
-    }
-
-    boolean onWindowState(String pkg, long now) {
-        return onWindowState(pkg, null, -1, now);
     }
 
     boolean onWindowState(String pkg, CharSequence cls, int window, long now) {

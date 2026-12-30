@@ -3,6 +3,7 @@ package com.qingping.clean;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /** 只有状态事件可以提交跨包切换。层级探测和解锁仅为扫描开窗。 */
 final class WindowTracker {
@@ -267,6 +268,11 @@ final class WindowTracker {
     }
 
     Change onState(String pkg, CharSequence className, long now, SplashSession active, Options options) {
+        return onState(pkg, className, now, active, options, () -> true);
+    }
+
+    Change onState(String pkg, CharSequence className, long now, SplashSession active, Options options,
+                   BooleanSupplier verifyNewOwner) {
         if (ignoredState(pkg, className) || protectedWindow()) {
             return new Change(Action.IGNORE, lastPkg, 0, false, null);
         }
@@ -299,6 +305,9 @@ final class WindowTracker {
             if (decision.block) {
                 return new Change(Action.BLOCK, from, gap, back, decision);
             }
+        }
+        if (changed && !verifyNewOwner.getAsBoolean()) {
+            return new Change(Action.IGNORE, from, gap, back, null);
         }
         if (BlockEngine.isLauncher(pkg)) {
             prevPkg = null;

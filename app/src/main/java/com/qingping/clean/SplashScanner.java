@@ -219,10 +219,12 @@ final class SplashScanner {
     // 一次复查可能先按 ID、再按文字查询。两次查询的证据只在本轮有效。
     private static final class Verification {
         final Target expected;
+        final int window;
         Presence missing = Presence.ABSENT;
 
-        Verification(Target expected) {
+        Verification(Target expected, int window) {
             this.expected = expected;
+            this.window = window;
         }
 
         boolean matches(Target hit) {
@@ -250,7 +252,7 @@ final class SplashScanner {
         if (pending.coordinate || (pending.id == null && (pending.keyword == null || pending.keyword.isEmpty()))) {
             return Presence.UNKNOWN;
         }
-        Verification check = new Verification(pending);
+        Verification check = new Verification(pending, root.getWindowId());
         return lookup(root, check) != null ? Presence.PRESENT : check.missing;
     }
 
@@ -339,7 +341,7 @@ final class SplashScanner {
 
     // 复查失败时放弃本轮。用最新中心点，避免倒计时或布局变化后点到旧位置。
     Target verify(AccessibilityNodeInfo root, Target target) {
-        return lookup(root, new Verification(target));
+        return lookup(root, new Verification(target, root.getWindowId()));
     }
 
     private Target lookup(AccessibilityNodeInfo root, Verification check) {
@@ -390,6 +392,10 @@ final class SplashScanner {
         }
         try {
             for (AccessibilityNodeInfo node : found) {
+                if (check != null && (check.window < 0 || node.getWindowId() != check.window)) {
+                    check.missing = Presence.UNKNOWN;
+                    continue;
+                }
                 if (node.isVisibleToUser() && keyword != null && !"关闭".equals(keyword)) {
                     skipText = true;
                 }

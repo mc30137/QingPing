@@ -44,6 +44,27 @@ public final class RuleInputTest {
                 "图片广告坐标边界");
         check(RuleInput.parse(Rule.TYPE_XY, pkg, "1200,2200", "300").rule != null,
                 "手动绝对坐标与千分比区分");
+        for (String bad : new String[]{"(a?){2000000000}z", "(a|aa)+z", "(a+)+z", "(",
+                "\\Q[\\E(a?){999999}", "(?:|a)".repeat(40) + "z", "(?x)(a+) +z",
+                "(?:a*){1,3}", "a?".repeat(40) + "z", "(".repeat(500) + "x" + ")".repeat(500)}) {
+            invalid(Rule.TYPE_TEXT, pkg, bad, "", RuleInput.Error.REGEX);
+            Rule risky = new Rule(pkg, Rule.TYPE_TEXT, bad, 0, false);
+            check(!RuleInput.validStored(risky), "旧规则同样受限");
+            check(!RuleMatcher.matches(java.util.List.of(risky), pkg, 0, "aaaaaaaaaaaaaaa!", null, null),
+                    "直接匹配也不能执行高风险表达式");
+        }
+        for (String regex : new String[]{"^(?:跳过|Skip)(?:\\s*\\d{1,2})?$", "^[+?*()]+$", "\\(跳过\\)"}) {
+            Rule r = RuleInput.parse(Rule.TYPE_TEXT, pkg, regex, "10").rule;
+            check(r != null && RuleInput.validStored(r), "常用正则与转义仍可用");
+        }
+        check(!RuleInput.validStored(new Rule(pkg, Rule.TYPE_ID, "skip", -1, false))
+                && !RuleInput.validStored(new Rule(pkg, Rule.TYPE_ID, "skip", 10001, false))
+                && !RuleInput.validStored(new Rule(pkg, Rule.TYPE_IMG_AD_XY, "1001,1", 0, false)),
+                "异常延迟及坐标不能读改写");
+        String huge = "Ab".repeat(500000) + "_skip";
+        check(!RuleMatcher.matches(java.util.List.of(id), pkg, 0, null, null, huge)
+                && RuleMatcher.matches(java.util.List.of(global), pkg, 0, "Skip", null, huge),
+                "超长 ID 不参与匹配，独立的文字仍可用");
         System.out.println("RuleInputTest passed: " + checks);
     }
 }

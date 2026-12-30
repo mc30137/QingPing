@@ -418,7 +418,7 @@ public final class SplashControllerTest {
 
     private static Phone opening(int id, int seconds) {
         Phone p = campus();
-        p.root.windowId = id;
+        p.root.windowId = p.button.windowId = id;
         p.button.id = CampusAdPolicy.COUNTDOWN;
         p.button.text = seconds + "S | 跳过";
         p.button.h = 40;
@@ -450,14 +450,14 @@ public final class SplashControllerTest {
             p.button.text = "关闭";
             p.tasks.advance(1500);
             check(p.gestures.isEmpty(), "原开屏不得换用其他关闭按钮 " + i);
-            p.root.windowId = 45;
+            p.root.windowId = p.button.windowId = 45;
             p.controller.onCampusWindow(SPORT, CampusGuard.HOME, 45);
             p.start();
             p.tasks.advance(650);
             check(p.gestures.size() == 1, "首页独立窗口仍可关闭广告 " + i);
             p.button.id = CampusAdPolicy.COUNTDOWN;
             p.button.text = "2S | 跳过";
-            p.root.windowId = 46;
+            p.root.windowId = p.button.windowId = 46;
             p.controller.onCampusWindow(SPORT, CampusGuard.AD_SPLASH, 46);
             p.start();
             check(p.gestures.size() == 2, "新开屏不继承旧窗口保护 " + i);
@@ -466,10 +466,10 @@ public final class SplashControllerTest {
             Phone p = opening(51, 2);
             p.controller.onCampusWindow(SPORT, source, 51);
             p.controller.onCampusWindow(SPORT, CampusGuard.RELAY, 52);
-            p.root.windowId = 53;
+            p.root.windowId = p.button.windowId = 53;
             p.start();
             check(p.gestures.size() == 1, "节点可读前转走，仅禁原开屏 " + source);
-            p.root.windowId = 51;
+            p.root.windowId = p.button.windowId = 51;
             p.start();
             check(p.gestures.size() == 1, "原开屏返回仍受保护 " + source);
         }
@@ -545,10 +545,12 @@ public final class SplashControllerTest {
         p.tasks.advance(500);
         check(p.gestures.size() == 1, "同窗口重开不能再点");
         p.root.windowId++;
+        p.button.windowId = p.root.windowId;
         p.start();
         check(p.gestures.size() == 2, "新窗口已有两秒可以立即点击");
         p.controller.stop();
         p.root.windowId++;
+        p.button.windowId = p.root.windowId;
         p.button.text = "4S | 跳过";
         p.start();
         p.root.children.clear();

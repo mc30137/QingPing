@@ -42,7 +42,8 @@ public class TestLogActivity extends Activity {
         tvInfo = findViewById(R.id.tv_test_info);
         tvEmpty = findViewById(R.id.tv_test_empty);
         lv = findViewById(R.id.lv_test_log);
-        images = new ShotLoader();
+        Context app = getApplicationContext();
+        images = new ShotLoader(() -> ShotCapture.dirOf(app));
         lv.setRecyclerListener(row -> {
             images.cancel(row);
             images.cancel(row.findViewById(R.id.tv_log_title));

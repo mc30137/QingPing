@@ -16,13 +16,16 @@ final class RuleMatcher {
         return s != null && s.length() <= 14 && STRONG.matcher(s).matches();
     }
 
-    private static boolean textMatches(Pattern pattern, CharSequence s) {
-        return s != null && s.length() <= 16 && pattern.matcher(s).find();
+    private static boolean textMatches(Rule rule, CharSequence s) {
+        if (s == null || s.length() > 16) return false;
+        Pattern pattern = rule.pattern();
+        return pattern != null && pattern.matcher(s).find();
     }
 
     private static final Pattern CAMEL = Pattern.compile("([a-z0-9])([A-Z])");
 
     static String words(String part) {
+        if (part.length() > 4096) return "";
         for (int i = 0; i < part.length(); i++) {
             if (Character.isUpperCase(part.charAt(i))) {
                 part = CAMEL.matcher(part).replaceAll("$1_$2").toLowerCase(Locale.ROOT);
@@ -40,7 +43,7 @@ final class RuleMatcher {
     // 多条规则独立生效，延迟规则不会阻塞已经可用的内置规则。
     static long earliestDelay(List<Rule> rules, String pkg, float top,
                               CharSequence text, CharSequence desc, String id) {
-        String part = id == null ? "" : id.substring(id.indexOf('/') + 1);
+        String part = idPart(id);
         String w = part.isEmpty() ? "" : words(part);
         if (top > 0.3f && !strong(text) && !strong(desc) && !w.contains("_skip_")
                 && !w.contains("_close_ad_") && !w.contains("_ad_close_") && !w.contains("_count_down_")) {
@@ -50,22 +53,28 @@ final class RuleMatcher {
     }
 
     static long ruleDelay(List<Rule> rules, String pkg, CharSequence text, CharSequence desc, String id) {
-        String part = id == null ? "" : id.substring(id.indexOf('/') + 1);
+        String part = idPart(id);
         return ruleDelay(rules, pkg, text, desc, part, part.isEmpty() ? "" : words(part));
+    }
+
+    private static String idPart(String id) {
+        return id == null || id.length() > 4096 ? "" : id.substring(id.indexOf('/') + 1);
     }
 
     private static long ruleDelay(List<Rule> rules, String pkg, CharSequence text, CharSequence desc,
                                   String part, String w) {
         long delay = Long.MAX_VALUE;
+        String lower = null;
         for (Rule rule : rules) {
             if (!rule.matchesPkg(pkg) || rule.value.isEmpty()) {
                 continue;
             }
             boolean hit = rule.type == Rule.TYPE_TEXT
-                    && (textMatches(rule.pattern(), text) || textMatches(rule.pattern(), desc));
+                    && (textMatches(rule, text) || textMatches(rule, desc));
             if (rule.type == Rule.TYPE_ID && !part.isEmpty()) {
+                if (!rule.builtin && lower == null) lower = part.toLowerCase(Locale.ROOT);
                 hit = rule.builtin ? w.contains("_" + rule.value + "_")
-                        : part.toLowerCase(Locale.ROOT).contains(rule.value.toLowerCase(Locale.ROOT));
+                        : lower.contains(rule.value.toLowerCase(Locale.ROOT));
             }
             if (hit) {
                 delay = Math.min(delay, rule.delayMs);

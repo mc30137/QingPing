@@ -266,6 +266,25 @@ public final class WindowTest {
         new UnlockController(q).onUserPresent(230000);
         q.advance(400);
         check(q.probes == 10, "重绑后无熄屏时刻");
+
+        u.onScreenOff(240000);
+        u.onScreenOn(260000);
+        Runnable fallback = q.tasks.firstEntry().getValue();
+        u.cancelPending();
+        u.onScreenOn(260100);
+        check(q.tasks.size() == 1, "中断后可重新安排兜底");
+        u.onUserPresent(260200);
+        Runnable stale = q.tasks.firstEntry().getValue();
+        u.cancelPending();
+        u.onUserPresent(260300);
+        check(q.tasks.size() == 5, "中断后真实解锁能重排");
+        u.onScreenOff(260400);
+        u.onScreenOn(280400);
+        fallback.run();
+        stale.run();
+        check(q.probes == 10 && q.tasks.size() == 1, "旧回调不能在下一轮抢跑");
+        q.advance(6400);
+        check(q.probes == 11 && q.tasks.isEmpty(), "本轮兜底仍有效");
     }
 
     public static void main(String[] args) {

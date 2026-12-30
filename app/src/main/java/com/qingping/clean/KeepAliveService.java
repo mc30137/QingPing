@@ -32,6 +32,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SensorManager sensorManager;
     private boolean sensorRegistered;
+    private long sensorStartNanos;
     private boolean screenReceiverRegistered;
     private long lastShakeAt;
     private long lastCampusMotionAt;
@@ -39,7 +40,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null) {
+            if (!screenReceiverRegistered || intent == null) {
                 return;
             }
             String action = intent.getAction();
@@ -168,6 +169,7 @@ public class KeepAliveService extends Service implements SensorEventListener {
             return;
         }
         boolean ok = false;
+        sensorStartNanos = SystemClock.elapsedRealtimeNanos();
         try {
             Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if (acc != null) {
@@ -195,7 +197,9 @@ public class KeepAliveService extends Service implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event == null || event.sensor == null || event.values == null
+        // 注销后排队的旧采样不能在瞬解重注册后重新建立摇动证据。
+        if (!sensorRegistered || event == null || event.timestamp < sensorStartNanos
+                || event.sensor == null || event.values == null
                 || event.values.length < 3) {
             return;
         }

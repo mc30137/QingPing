@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.database.sqlite.SQLiteStatement;
 import android.util.Log;
 
 import java.time.Instant;
@@ -22,6 +23,12 @@ public final class StatsDb extends SQLiteOpenHelper {
     private static final String TAG = "QingPing";
     private static final String DB_NAME = "qingping_stats.db";
     private static final int DB_VERSION = 3;
+    // SQLite 的整数加法溢出会提升为 REAL，Cursor.getLong 则会丢掉类型信息。
+    private static final String VALID_COUNTS = "typeof(skip)='integer' AND typeof(jump)='integer' "
+            + "AND skip >= 0 AND jump >= 0 AND typeof(skip + jump)='integer'";
+    private static final String VALID_DAY = "typeof(total)='integer' AND total >= 0";
+    private static final String TODAY = "SELECT COALESCE((SELECT CASE WHEN " + VALID_DAY
+            + " THEN total ELSE -1 END FROM daily_stats WHERE day = ?),0)";
     private static volatile StatsDb sInstance;
 
     static final class Row {
@@ -59,8 +66,9 @@ public final class StatsDb extends SQLiteOpenHelper {
         ShotLog(Cursor row) {
             id = row.getLong(0);
             pkg = row.getString(1);
-            type = row.getInt(2);
+            type = eventType(row);
             atMs = row.getLong(3);
+            if (!validEvent(pkg, type, atMs)) throw new IllegalStateException("无效截图明细");
             how = row.getString(4);
             shot = row.getString(5);
         }
@@ -153,11 +161,20 @@ public final class StatsDb extends SQLiteOpenHelper {
                 db.execSQL("INSERT OR IGNORE INTO stats(pkg, skip, jump, last_ms) VALUES(?, 0, 0, 0)",
                         new Object[]{pkg});
                 String col = type == TYPE_JUMP ? "jump" : "skip";
-                db.execSQL("UPDATE stats SET " + col + " = " + col + " + 1, last_ms = ? WHERE pkg = ?",
-                        new Object[]{now, pkg});
-                Object[] day = {localDay(now, zone)};
-                db.execSQL("INSERT OR IGNORE INTO daily_stats(day, total) VALUES(?, 0)", day);
-                db.execSQL("UPDATE daily_stats SET total = total + 1 WHERE day = ?", day);
+                try (SQLiteStatement update = db.compileStatement("UPDATE stats SET " + col + " = "
+                        + col + " + 1, last_ms = ? WHERE pkg = ? AND " + VALID_COUNTS
+                        + " AND skip + jump < " + Long.MAX_VALUE)) {
+                    update.bindLong(1, now);
+                    update.bindString(2, pkg);
+                    if (update.executeUpdateDelete() != 1) throw new IllegalStateException("应用计数异常");
+                }
+                long day = localDay(now, zone);
+                db.execSQL("INSERT OR IGNORE INTO daily_stats(day, total) VALUES(?, 0)", new Object[]{day});
+                try (SQLiteStatement update = db.compileStatement("UPDATE daily_stats SET total = total + 1 "
+                        + "WHERE day = ? AND " + VALID_DAY + " AND total < " + Long.MAX_VALUE)) {
+                    update.bindLong(1, day);
+                    if (update.executeUpdateDelete() != 1) throw new IllegalStateException("日计数异常");
+                }
                 trimDailyStats(db);
                 ContentValues cv = new ContentValues();
                 cv.put("pkg", pkg);
@@ -165,7 +182,9 @@ public final class StatsDb extends SQLiteOpenHelper {
                 cv.put("at_ms", now);
                 cv.put("how", how);
                 cv.put("shot", shot);
-                db.insertOrThrow("events", null, cv);
+                if (db.insertOrThrow("events", null, cv) == -1) {
+                    throw new IllegalStateException("明细未写入");
+                }
                 db.execSQL("DELETE FROM events WHERE id NOT IN "
                         + "(SELECT id FROM events ORDER BY id DESC LIMIT 500)");
                 db.setTransactionSuccessful();
@@ -180,6 +199,13 @@ public final class StatsDb extends SQLiteOpenHelper {
     static boolean validEvent(String pkg, int type, long atMs) {
         return pkg != null && !pkg.isEmpty() && (type == TYPE_SKIP || type == TYPE_JUMP)
                 && atMs >= 0 && atMs < 253402300800000L; // UTC 10000-01-01
+    }
+
+    private static int eventType(Cursor row) {
+        if (row.getType(2) != Cursor.FIELD_TYPE_INTEGER || row.getType(3) != Cursor.FIELD_TYPE_INTEGER) {
+            throw new IllegalStateException("无效事件类型或时间");
+        }
+        return Math.toIntExact(row.getLong(2));
     }
 
     private static long count(long value) {
@@ -219,8 +245,9 @@ public final class StatsDb extends SQLiteOpenHelper {
         List<Row> rows = new ArrayList<>();
         String order = byCount ? "skip + jump DESC, last_ms DESC, pkg" : "last_ms DESC, pkg";
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT pkg, skip, jump, last_ms FROM stats ORDER BY " + order, null)) {
+                "SELECT pkg, skip, jump, last_ms, " + VALID_COUNTS + " FROM stats ORDER BY " + order, null)) {
             while (c.moveToNext()) {
+                if (c.getInt(4) != 1) throw new IllegalStateException("应用计数异常");
                 rows.add(new Row(c));
             }
         }
@@ -231,25 +258,24 @@ public final class StatsDb extends SQLiteOpenHelper {
     synchronized Summary summary() {
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT COALESCE(SUM(skip),0), COALESCE(SUM(jump),0), COUNT(*), "
-                        + "COALESCE((SELECT total FROM daily_stats WHERE day = ?),0) FROM stats",
+                        + "(" + TODAY + "), COALESCE(MIN(" + VALID_COUNTS + "),1) FROM stats",
                 new String[]{Long.toString(LocalDate.now().toEpochDay())})) {
-            c.moveToFirst();
-            return new Summary(c.getLong(0), c.getLong(1), c.getInt(2), c.getLong(3));
+            if (!c.moveToFirst() || c.getInt(4) != 1) throw new IllegalStateException("应用计数异常");
+            return new Summary(c.getLong(0), c.getLong(1), Math.toIntExact(c.getLong(2)), c.getLong(3));
         }
     }
 
     private long todayTotal() {
-        return DatabaseUtils.longForQuery(getReadableDatabase(),
-                "SELECT COALESCE(SUM(total), 0) FROM daily_stats WHERE day = ?",
+        return DatabaseUtils.longForQuery(getReadableDatabase(), TODAY,
                 new String[]{Long.toString(LocalDate.now().toEpochDay())});
     }
 
     synchronized List<Event> allEvents() {
         List<Event> out = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT pkg, type, at_ms, how FROM events ORDER BY at_ms DESC, id DESC", null)) {
+                "SELECT id, pkg, type, at_ms, how FROM events ORDER BY at_ms DESC, id DESC", null)) {
             while (c.moveToNext()) {
-                out.add(new Event(c.getString(0), c.getInt(1), c.getLong(2), c.getString(3)));
+                out.add(new Event(c.getString(1), eventType(c), c.getLong(3), c.getString(4)));
             }
         }
         return out;

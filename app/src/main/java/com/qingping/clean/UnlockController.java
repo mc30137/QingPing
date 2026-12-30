@@ -18,6 +18,7 @@ final class UnlockController {
     private boolean handled;
     private boolean scheduled;
     private boolean present;
+    private long generation;
 
     UnlockController(Tasks tasks) {
         this.tasks = tasks;
@@ -27,15 +28,20 @@ final class UnlockController {
         return screenOff;
     }
 
-    void onScreenOff(long now) {
+    void cancelPending() {
+        generation++;
         tasks.clear();
+        scheduled = false;
+        present = false;
+    }
+
+    void onScreenOff(long now) {
+        cancelPending();
         if (!screenOff) {
             offAt = now;
         }
         screenOff = true;
         handled = false;
-        scheduled = false;
-        present = false;
     }
 
     private void wake(long now) {
@@ -50,7 +56,8 @@ final class UnlockController {
         wake(now);
         if (!handled && !scheduled && !present) {
             scheduled = true;
-            tasks.post(unlockFallback, 6000);
+            long token = generation;
+            tasks.post(() -> unlockFallback(token), 6000);
         }
     }
 
@@ -60,24 +67,28 @@ final class UnlockController {
             return;
         }
         // 若兜底探测时仍锁屏，真正解锁后重新安排，不能耗掉本次机会。
+        cancelPending();
         present = true;
-        tasks.clear();
-        scheduleProbes();
+        scheduleProbes(generation);
     }
 
-    private final Runnable unlockFallback = this::scheduleProbes;
+    private void unlockFallback(long token) {
+        if (token == generation && scheduled && !present) scheduleProbes(token);
+    }
 
-    private void scheduleProbes() {
+    private void scheduleProbes(long token) {
         if (handled || screenOff) {
             return;
         }
         for (long delay : PROBES) {
-            tasks.post(this::probe, delay);
+            tasks.post(() -> probe(token), delay);
         }
     }
 
-    private void probe() {
-        if (!handled && !screenOff && tasks.probe()) {
+    private void probe(long token) {
+        if (token != generation || handled || screenOff) return;
+        // 探测期间也可能发生服务重置，不能据旧结果清掉新一轮任务。
+        if (tasks.probe() && token == generation) {
             handled = true;
             tasks.clear();
         }

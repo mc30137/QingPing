@@ -74,7 +74,7 @@ public final class JumpCoordinatorTest {
 
         WindowTracker.Change onState(String pkg, String cls) {
             long now = tasks.now();
-            if (coordinator.onWindowState(pkg, now)) {
+            if (coordinator.onWindowState(pkg, cls, root == null ? -1 : root.windowId, now)) {
                 return null;
             }
             if (windows.jumpState().abandonedFrom(pkg) && root != null && pkg.equals(root.pkg)
@@ -631,7 +631,7 @@ public final class JumpCoordinatorTest {
             String dest = i == 2 ? target + ".lite" : target;
             r.setRoot(dest);
             r.coordinator.start(i == 0 ? APP : sport, dest, "隔离", r.tasks.now(), i != 1);
-            r.coordinator.onWindowState(dest, r.tasks.now());
+            r.coordinator.onWindowState(dest, r.root.className, r.root.windowId, r.tasks.now());
             r.tasks.advance(1500);
             check(r.backCalls == 2 && !r.coordinator.isActive() && r.tasks.size() == 0,
                     "其他来源、普通模式和极速版不延长抖音监控 " + i);
@@ -641,7 +641,7 @@ public final class JumpCoordinatorTest {
             r.setRoot(target, "Detail", 21);
             r.coordinator.start(sport, target, "校园", r.tasks.now(), true);
             r.setRoot(target, "Main", 22);
-            r.coordinator.onWindowState(target, r.tasks.now());
+            r.coordinator.onWindowState(target, r.root.className, r.root.windowId, r.tasks.now());
             r.tasks.advance(1100);
             check(r.backCalls == 2, "抖音第二次返回后先等待 " + i);
             if (i == 1) r.userClick(target);

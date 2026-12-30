@@ -3,8 +3,12 @@ package com.qingping.clean;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -28,7 +32,8 @@ final class ShotFiles {
         private Request(Object generation, String pkg, long sequence) {
             this.generation = generation;
             this.pkg = pkg;
-            String safe = pkg == null ? "unknown" : pkg.replaceAll("[^A-Za-z0-9._-]", "_");
+            String safe = pkg == null ? "unknown" : pkg.substring(0, Math.min(pkg.length(), 200))
+                    .replaceAll("[^A-Za-z0-9._-]", "_");
             name = "QP_" + STAMP.format(LocalDateTime.now()) + "_" + sequence + "_" + safe + ".jpg";
         }
     }
@@ -53,20 +58,63 @@ final class ShotFiles {
         return dir != null && active(request) ? new File(dir, request.name) : null;
     }
 
+    static boolean validSize(int width, int height) {
+        return width > 0 && height > 0 && width <= 8192 && height <= 8192
+                && (long) width * height <= 16 * 1024 * 1024;
+    }
+
+    private static void checkDirectory(File dir) throws IOException {
+        if (dir == null) throw new IOException("Missing screenshot directory");
+        for (File parent = dir.getAbsoluteFile(); parent != null; parent = parent.getParentFile()) {
+            BasicFileAttributes attrs = Files.readAttributes(parent.toPath(),
+                    BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()) {
+                throw new IOException("Invalid screenshot directory");
+            }
+        }
+    }
+
+    private static void removeTemp(File dir, File temp) throws IOException {
+        checkDirectory(dir);
+        if (Files.isRegularFile(temp.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.delete(temp.toPath());
+    }
+
+    private static boolean screenshot(File file) {
+        return file.getName().startsWith("QP_") && file.getName().endsWith(".jpg")
+                && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    // 路径来自旧库，目录只能来自应用。拒绝子目录、相对路径和链接。
+    static FileChannel open(File dir, String path) throws IOException {
+        if (dir == null || path == null) return null;
+        File file = new File(path);
+        if (!file.isAbsolute() || !dir.equals(file.getParentFile())) return null;
+        checkDirectory(dir);
+        if (!screenshot(file)) return null;
+        return FileChannel.open(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+    }
+
     boolean save(File dir, Request request, Encoder encoder) throws IOException {
         if (!active(request)) return false;
         if (dir == null) throw new IOException("Screenshot directory unavailable");
-        Files.createDirectories(dir.toPath());
+        checkDirectory(dir.getAbsoluteFile().getParentFile());
+        if (Files.notExists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(dir.toPath());
         File temp = new File(dir, TEMP);
+        removeTemp(dir, temp);
+        OutputStream output = Files.newOutputStream(temp.toPath(), StandardOpenOption.CREATE_NEW);
         try {
-            try (OutputStream stream = Files.newOutputStream(temp.toPath())) {
+            try (OutputStream stream = output) {
                 if (!encoder.write(stream)) throw new IOException("JPEG compression failed");
             }
             File out = resolve(dir, request);
             if (out == null) return false;
+            checkDirectory(dir);
+            if (!Files.isRegularFile(temp.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Missing screenshot temporary file");
+            }
             Files.move(temp.toPath(), out.toPath(), StandardCopyOption.ATOMIC_MOVE);
         } finally {
-            Files.deleteIfExists(temp.toPath());
+            removeTemp(dir, temp);
         }
         File[] files = screenshots(dir);
         if (files.length > MAX_KEEP) {
@@ -79,16 +127,16 @@ final class ShotFiles {
     }
 
     private static File[] screenshots(File dir) throws IOException {
-        File[] files = dir.listFiles(f -> f.isFile() && f.getName().startsWith("QP_")
-                && f.getName().endsWith(".jpg"));
+        checkDirectory(dir);
+        File[] files = dir.listFiles(ShotFiles::screenshot);
         if (files == null) throw new IOException("Cannot list screenshots");
         return files;
     }
 
     int clear(File dir) throws IOException {
         if (dir == null) throw new IOException("Screenshot directory unavailable");
-        if (Files.notExists(dir.toPath())) return 0;
-        Files.deleteIfExists(new File(dir, TEMP).toPath());
+        if (Files.notExists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0;
+        removeTemp(dir, new File(dir, TEMP));
         int deleted = 0;
         for (File file : screenshots(dir)) {
             if (Files.deleteIfExists(file.toPath())) deleted++;

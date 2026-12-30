@@ -7,7 +7,7 @@ final class JumpController {
     final String target;
     final String reason;
     final long start;
-    private boolean remnant;
+    private int remnantWindow = -1;
     ShotFiles.Request shot;
     private int attempts;
     private long lastAttempt;
@@ -87,9 +87,13 @@ final class JumpController {
 
     void targetEvent(boolean targetVisible, int window) {
         // 首次派发前的重复窗口事件不能作为 BACK 后仍停留在目标页的证据。
-        remnant = targetVisible && sent;
+        remnantWindow = targetVisible && sent ? window : -1;
         // 已收到过换窗，即使下次轮询前又回原窗口，也不得重新授予第三次 BACK。
-        if (campusDouyin && attempts == 2 && targetVisible && window >= 0 && window != secondWindow) {
+        if (targetVisible) noteTargetWindow(window);
+    }
+
+    void noteTargetWindow(int window) {
+        if (campusDouyin && attempts == 2 && window >= 0 && window != secondWindow) {
             secondWindow = -1;
             retainedWindow = -1;
         }
@@ -104,6 +108,8 @@ final class JumpController {
             done = true;
             return Step.CANCEL;
         }
+        // 首页事件只能与本次读取的活动根配对，不能留给稍后复用编号的其他页面。
+        if (internal() && (!from.equals(active) || window != returnWindow)) returnWindow = -1;
         if (active == null || active.isEmpty()) {
             retainedWindow = -1;
             return Step.WAIT;
@@ -129,7 +135,8 @@ final class JumpController {
             }
         } else if (target.equals(active)) {
             if (repeat() && window != repeatWindow) return sent ? Step.WAIT : Step.CANCEL;
-            if (attempts == 0 || (attempts == 1 && (!sent || remnant)
+            if (window != remnantWindow) remnantWindow = -1;
+            if (attempts == 0 || (attempts == 1 && (!sent || remnantWindow >= 0)
                     && now - lastAttempt >= (sent ? 450 : 150))) {
                 return Step.BACK;
             }
@@ -161,7 +168,7 @@ final class JumpController {
         retainedWindow = -1;
         if (campusDouyin && attempts == 2 && ok && sent) secondWindow = window;
         lastAttempt = now;
-        remnant = false;
+        remnantWindow = -1;
         sent |= ok;
         if (!sent && (internal() || attempts >= 2)) {
             done = true;
