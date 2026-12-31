@@ -18,8 +18,11 @@ final class CampusAdPolicy extends SplashPolicy {
     private static final Pattern TIMER = Pattern.compile("([0-9]{1,2})\\s*[sS秒]?\\s*\\|\\s*跳过");
 
     static int seconds(Rect bounds, CharSequence text, CharSequence desc) {
-        CharSequence label = text != null && text.length() > 0 ? text : desc;
-        if (bounds.width() < 2 * bounds.height() || !splitSkip(label)) return -1;
+        if (!validBounds(bounds) || bounds.width() < 2L * bounds.height()) return -1;
+        String label = RuleMatcher.label(text);
+        if (text != null && label == null) return -1;
+        if (label == null || label.isEmpty()) label = RuleMatcher.label(desc);
+        if (!RuleMatcher.strong(label)) return -1;
         Matcher m = TIMER.matcher(label);
         return m.matches() ? Integer.parseInt(m.group(1)) : -1;
     }
@@ -55,7 +58,9 @@ final class CampusAdPolicy extends SplashPolicy {
     }
 
     static boolean isLogin(String pkg, CharSequence cls) {
-        return Rule.SPECIAL_PKG.equals(pkg) && cls != null && cls.toString().contains("LoginActivity");
+        String name = BlockEngine.classText(cls);
+        return Rule.SPECIAL_PKG.equals(pkg) && name != null
+                && name.toLowerCase(Locale.ROOT).contains("loginactivity");
     }
 
     static boolean needsSettle(String id) {
@@ -63,16 +68,17 @@ final class CampusAdPolicy extends SplashPolicy {
     }
 
     @Override
-    long matchDelay(List<Rule> rules, String pkg, AccessibilityNodeInfo node, float top) {
-        if (!Rule.SPECIAL_PKG.equals(pkg) || !belongsToCampus(node)) {
+    long matchDelay(List<Rule> rules, String pkg, AccessibilityNodeInfo node, float top, Nodes nodes,
+                    RuleMatcher.Labels labels) {
+        if (!(top >= 0 && top <= 1) || !Rule.SPECIAL_PKG.equals(pkg) || labels.unsafe) {
             return Long.MAX_VALUE;
         }
-        String id = node.getViewIdResourceName();
-        if (isAdBody(id)) {
+        String id = labels.id;
+        if (id != null && !id.isEmpty() && (campusId(id) == null || isAdBody(id))) {
             return Long.MAX_VALUE;
         }
-        CharSequence text = node.getText();
-        CharSequence desc = node.getContentDescription();
+        String text = labels.text;
+        String desc = labels.desc;
         if (isCloseId(id)) {
             return 0;
         }
@@ -80,33 +86,41 @@ final class CampusAdPolicy extends SplashPolicy {
             boolean explicit = String.valueOf(text).contains("广告") || String.valueOf(desc).contains("广告")
                     || "close ad".equalsIgnoreCase(String.valueOf(text))
                     || "close ad".equalsIgnoreCase(String.valueOf(desc));
-            return explicit || adContext(node) ? 0 : Long.MAX_VALUE;
+            return explicit || adContext(node, nodes) ? 0 : Long.MAX_VALUE;
         }
         if (RuleMatcher.strong(text) || RuleMatcher.strong(desc)) {
             return 0;
         }
-        return RuleMatcher.ruleDelay(rules, pkg, text, desc, id);
+        return RuleMatcher.ruleDelay(rules, pkg, labels, false);
     }
 
     @Override
     int tapX(Rect bounds, String id, CharSequence text, CharSequence desc) {
         // 校园 7.3.30 的「4S | 跳过」共用一个节点，整块中心在分隔线上。
-        if (COUNTDOWN.equals(id)
-                && bounds.width() >= 2 * bounds.height()
-                && splitSkip(text != null && text.length() > 0 ? text : desc)) {
-            return bounds.centerX() + bounds.width() / 4;
+        int center = super.tapX(bounds, id, text, desc);
+        if (COUNTDOWN.equals(id) && seconds(bounds, text, desc) >= 0) {
+            return center + bounds.width() / 4;
         }
-        return bounds.centerX();
+        return center;
     }
 
-    private static boolean splitSkip(CharSequence label) {
-        if (!RuleMatcher.strong(label)) return false;
-        String value = label.toString();
-        return value.indexOf('|') > 0 && value.endsWith("跳过");
+    private static final String PREFIX = Rule.SPECIAL_PKG + ":id/";
+
+    private static String campusId(String id) {
+        if (id == null || id.length() > 4096) return null;
+        String part = id.startsWith(PREFIX) ? id.substring(PREFIX.length()) : id;
+        if (part.isEmpty()) return null;
+        for (int i = 0; i < part.length(); i++) {
+            char c = part.charAt(i);
+            if (!(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+                    || c >= '0' && c <= '9')) return null;
+        }
+        return part;
     }
 
     static boolean isCloseId(String id) {
-        return id != null && closeWords(RuleMatcher.words(id.substring(id.indexOf('/') + 1)));
+        String part = campusId(id);
+        return part != null && !RuleMatcher.unsafeId(part) && closeWords(RuleMatcher.words(part));
     }
 
     private static boolean closeWords(String w) {
@@ -114,7 +128,7 @@ final class CampusAdPolicy extends SplashPolicy {
                 || w.contains("_banner_close_") || w.contains("_close_banner_")
                 || w.contains("_splash_close_") || w.contains("_close_splash_")
                 || w.contains("_interstitial_close_") || w.contains("_ad_dismiss_")
-                || (w.startsWith("_tianmu_") && w.endsWith("_close_"));
+                || w.equals("_tianmu_suspend_iv_close_");
     }
 
     private static boolean closeLabel(CharSequence label) {
@@ -132,74 +146,53 @@ final class CampusAdPolicy extends SplashPolicy {
     }
 
     private static boolean isAdBody(String id) {
-        return id != null && (id.endsWith("/home_banner") || id.endsWith("/iv_banner")
-                || id.endsWith("/home_ad") || id.endsWith("/tianmu_suspend_iv_pic")
-                || id.endsWith("/tianmu_suspend_rl_container"));
+        String part = campusId(id);
+        return "home_banner".equals(part) || "iv_banner".equals(part)
+                || "home_ad".equals(part) || "tianmu_suspend_iv_pic".equals(part)
+                || "tianmu_suspend_rl_container".equals(part);
     }
 
     static boolean isAdSource(AccessibilityNodeInfo source) {
-        AccessibilityNodeInfo node = source;
-        try {
-            for (int depth = 0; depth < 4 && node != null; depth++) {
-                if (!belongsToCampus(node)) {
-                    return false;
-                }
-                String id = node.getViewIdResourceName();
-                if (id != null && (isAdBody(id) || id.contains("/tianmu_")
-                        || id.contains("/ad_") || id.contains("_ad_container")
-                        || id.contains("/tt_splash") || id.contains("/gdt_"))) {
-                    return true;
-                }
-                if ("广告".contentEquals(String.valueOf(node.getText()))
-                        || "广告".contentEquals(String.valueOf(node.getContentDescription()))) {
-                    return true;
-                }
-                AccessibilityNodeInfo parent = node.getParent();
-                if (node != source) {
-                    node.recycle();
-                }
-                node = parent;
-            }
+        try (Nodes nodes = new Nodes(source)) {
+            return isAdSource(source, nodes);
+        } catch (RuntimeException | StackOverflowError unreadable) {
             return false;
-        } finally {
-            if (node != null && node != source) {
-                node.recycle();
-            }
         }
     }
 
-    private static boolean adContext(AccessibilityNodeInfo node) {
-        if (isAdSource(node)) {
-            return true;
+    private static boolean adLabel(AccessibilityNodeInfo node) {
+        return "广告".equals(RuleMatcher.label(node.getText()))
+                || "广告".equals(RuleMatcher.label(node.getContentDescription()));
+    }
+
+    private static boolean isAdSource(AccessibilityNodeInfo source, Nodes nodes) {
+        AccessibilityNodeInfo node = source;
+        for (int depth = 0; depth < 4 && node != null; depth++) {
+            if (!belongsToCampus(node) || node.getWindowId() != source.getWindowId()) return false;
+            String id = node.getViewIdResourceName();
+            String part = campusId(id);
+            if (RuleMatcher.unsafeId(part)) return false;
+            if (part != null && (isAdBody(id) || part.startsWith("tianmu_")
+                    || part.startsWith("ad_") || part.endsWith("_ad_container")
+                    || part.equals("tt_splash") || part.startsWith("tt_splash_")
+                    || part.startsWith("gdt_"))) return true;
+            if (adLabel(node)) return true;
+            if (depth < 3) node = nodes.own(node.getParent());
         }
-        AccessibilityNodeInfo parent = node.getParent();
-        if (parent == null) {
-            return false;
+        return false;
+    }
+
+    private static boolean adContext(AccessibilityNodeInfo node, Nodes nodes) {
+        if (isAdSource(node, nodes)) return true;
+        AccessibilityNodeInfo parent = nodes.own(node.getParent());
+        if (parent == null || parent == node || !belongsToCampus(parent)
+                || parent.getWindowId() != node.getWindowId()) return false;
+        List<AccessibilityNodeInfo> labels = parent.findAccessibilityNodeInfosByText("广告");
+        nodes.collect(labels);
+        for (AccessibilityNodeInfo label : labels) {
+            if (belongsToCampus(label) && label.getWindowId() == node.getWindowId()
+                    && label.isVisibleToUser() && adLabel(label)) return true;
         }
-        try {
-            if (!belongsToCampus(parent)) {
-                return false;
-            }
-            List<AccessibilityNodeInfo> labels = parent.findAccessibilityNodeInfosByText("广告");
-            if (labels == null) {
-                return false;
-            }
-            try {
-                for (AccessibilityNodeInfo label : labels) {
-                    if (belongsToCampus(label) && label.isVisibleToUser()
-                            && ("广告".equals(String.valueOf(label.getText()))
-                            || "广告".equals(String.valueOf(label.getContentDescription())))) {
-                        return true;
-                    }
-                }
-            } finally {
-                for (AccessibilityNodeInfo label : labels) {
-                    label.recycle();
-                }
-            }
-            return false;
-        } finally {
-            parent.recycle();
-        }
+        return false;
     }
 }

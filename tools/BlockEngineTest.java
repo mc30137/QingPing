@@ -1,5 +1,8 @@
 package com.qingping.clean;
 
+import java.util.Locale;
+import java.util.Random;
+
 /**
  * 针对 BlockEngine 跳转判定升级的纯 Java 单元测试
  */
@@ -22,8 +25,128 @@ public class BlockEngineTest {
         return new JumpState();
     }
 
+    private static void sensitiveWindows() {
+        String campus = BlockEngine.SPECIAL_PKG;
+        String wallet = "com.eg.android.AlipayGphone";
+        for (String pkg : new String[]{null, "", " ", "android.", "com..test", ".bad", "bad ",
+                "com.аndroid", "com.miui.securitycore\u200d", "com.foo\n", "x".repeat(256)}) {
+            assertEquals("不可信包名不能自动操作", true, BlockEngine.isExcluded(pkg)
+                    && !BlockEngine.canAct(pkg, pkg, "Main") && !CampusGuard.repeatWindow(pkg, "Main")
+                    && !BlockEngine.onWindowSwitch(campus, pkg, 1, 5000, true, true, true, true, true).block
+                    && !BlockEngine.onWindowSwitch(pkg, wallet, 1, 5000, true, true, true, true, true).block);
+        }
+        for (String cls : new String[]{null, "", "   ", "Android.Widget.FrameLayout", "LoginActivity.",
+                "fake..Main", ".Main", "LоginActivity", "Main\u200d", "x".repeat(1025)}) {
+            assertEquals("二跳窗口拒绝缺失、系统或畸形类名", false, CampusGuard.repeatWindow(wallet, cls));
+        }
+        for (String pkg : new String[]{"Com.MIUI.SecurityCore", "COM.ANDROID.PERMISSIONCONTROLLER",
+                "COM.XIAOMI.ACCOUNT", "Com.Google.Android.Gms", "com.vendor.PermissionManager"}) {
+            assertEquals("授权组件大小写 " + pkg, true, BlockEngine.isAuthPrompt(pkg, null)
+                    && BlockEngine.isExcluded(pkg) && BlockEngine.suppressReturnScan(pkg, true, false)
+                    && !BlockEngine.onWindowSwitch(campus, pkg, 10, 100, true, true, true, true, true).block);
+        }
+        for (String cls : new String[]{"android.app.AlertDialog", "android.app.ChooserActivity",
+                "ACCOUNT_PICKER", "biometricprompt", "GrantPermissionsActivity", "permissionDialog",
+                "credentialManager", "systemDialog", "XSpaceResolveActivity"}) {
+            assertEquals("系统弹窗 " + cls, true, BlockEngine.isAuthPrompt(wallet, cls)
+                    && !BlockEngine.canAct(wallet, wallet, cls) && !CampusGuard.repeatWindow(wallet, cls));
+        }
+        assertEquals("授权类名独立于包名", true, BlockEngine.isAuthPrompt(null, "GrantPermissionsActivity"));
+        assertEquals("大小写支付回跳", true, BlockEngine.suppressReturnScan(wallet.toUpperCase(Locale.ROOT), true, false)
+                && BlockEngine.suppressReturnScan("COM.TENCENT.MM", true, false)
+                && BlockEngine.isNoSplashPkg("COM.TENCENT.MM")
+                && !BlockEngine.onWindowSwitch("com.shop", "COM.TENCENT.MM", 1, 100, true, true, true, false).block);
+        assertEquals("授权包伪装桌面不能重开", true,
+                BlockEngine.suppressReturnScan("com.google.android.gms.launcher", true, false));
+        assertEquals("支付宝普通活动与作者页保留", true, CampusGuard.repeatWindow(wallet, wallet + ".AdDetail")
+                && BlockEngine.canAct(wallet, wallet, "org.author.ReaderActivity"));
+        assertEquals("二跳目标不能借用支付宝或商业包名", false, CampusGuard.repeatWindow(wallet + ".other", "AdDetail")
+                || CampusGuard.repeatWindow("xcom.taobao.taobao", "AdDetail"));
+        for (String cls : new String[]{"payActivity", "foo.pay.Entry", "org.payment.Entry",
+                "app.LOG_IN", "verify", "verification", "WalletCheckPwd", "WXEntryActivity",
+                "OrderHandlerUI", "walletiap", "MspContainerActivity", "AuthorizationActivity",
+                "OAuth", "Sign_In", "AccountPicker", "loginActivity", "FlyBirdWindowActivity"}) {
+            assertEquals("敏感类名 " + cls, true, BlockEngine.isPaymentOrAuthWindow(wallet, cls)
+                    && !BlockEngine.canAct(wallet, wallet, cls) && !CampusGuard.repeatWindow(wallet, cls));
+        }
+        String relay = "com.miui.app.deeplink.DeepLinkActivity";
+        String system = "com.miui.systemAdSolution";
+        for (String extra : new String[]{".", ".other", "x", " ", "\u200d"}) {
+            assertEquals("中转精确匹配 " + extra, false, CampusGuard.systemRelay(system + extra, relay)
+                    || CampusGuard.systemRelay(system, extra + relay) || CampusGuard.systemRelay(system, relay + extra)
+                    || CampusGuard.source(CampusGuard.HOME + extra) || CampusGuard.source(extra + CampusGuard.SPLASH));
+        }
+        for (String pkg : new String[]{"com.fakeappmarket", "org.example.downloaderTest",
+                "com.fastapp.pay", "com.example.myappstore", "com.taobao.taobao.fake"}) {
+            assertEquals("非商业目标 " + pkg, false, BlockEngine.isSplashAdTarget(pkg));
+        }
+        for (String pkg : new String[]{campus + ".fake", campus.toUpperCase(Locale.ROOT), "x" + campus}) {
+            assertEquals("近似校园来源不增强 " + pkg, false, BlockEngine.onWindowSwitch(
+                    pkg, "com.example.other", 1, 100, true, false, true, true, true).block);
+        }
+    }
+
+    private static void campusTimes() {
+        String campus = BlockEngine.SPECIAL_PKG;
+        String target = "com.taobao.taobao";
+        for (long bad : new long[]{Long.MIN_VALUE, -1, Long.MAX_VALUE}) {
+            assertEquals("非法时间差不进入强拦截 " + bad, false, BlockEngine.onWindowSwitch(
+                    campus, target, bad, 5000, true, true, true, true, true).block);
+            assertEquals("异常回跳间隔 " + bad, false, BlockEngine.isCallerReturn(campus, target, target, bad));
+            if (bad < 0) assertEquals("负时刻 " + bad, false, BlockEngine.onWindowSwitch(
+                    campus, target, 0, bad, true, true, true, true, true).block);
+        }
+        assertEquals("极大单调时刻不溢出", true, BlockEngine.onWindowSwitch(campus, target, 1,
+                Long.MAX_VALUE, true, false, false, true, true).block);
+        CampusGuard guard = new CampusGuard();
+        guard.enter(100);
+        guard.adInteraction(200);
+        guard.adInteraction(99);
+        assertEquals("回退不能覆盖或借用广告证据", true, !guard.watching(199, true)
+                && !guard.recordMotion(199) && guard.afterAd(8200) && !guard.afterAd(8201));
+        guard.enter(Long.MAX_VALUE - 12001);
+        assertEquals("微动窗口精确边界", true, guard.recordMotion(Long.MAX_VALUE - 4000)
+                && guard.afterMotion(Long.MAX_VALUE, true) && !guard.recordMotion(Long.MIN_VALUE)
+                && !guard.afterMotion(Long.MIN_VALUE, true) && !guard.watching(Long.MAX_VALUE, false));
+        guard.clear();
+        guard.adInteraction(Long.MIN_VALUE);
+        assertEquals("负时间不建立证据", false, guard.watching(0, true));
+        for (double magnitude : new double[]{Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY,
+                -Double.MIN_VALUE, -9.81, -Double.MAX_VALUE}) {
+            assertEquals("异常传感器值 " + magnitude, false, CampusGuard.lightMotion(false, magnitude)
+                    || CampusGuard.lightMotion(true, magnitude));
+        }
+        assertEquals("正常传感器边界", true, CampusGuard.lightMotion(true, .55)
+                && !CampusGuard.lightMotion(true, Math.nextDown(.55)) && CampusGuard.lightMotion(false, 0));
+    }
+
+    private static void guardFuzz() {
+        Random random = new Random(0x7b10cL);
+        String[] sensitive = {"WXCustomSchemeEntry", "WalletBrandUI", "signIn", "GrantCredentials",
+                "WXBizEntry", "BiometricPrompt", "LoginActivity", "password", "PermissionDialog", "WalletIap"};
+        String target = "com.taobao.taobao";
+        int safe = 0;
+        for (int i = 0; i < 512; i++) {
+            char[] letters = sensitive[random.nextInt(sensitive.length)].toCharArray();
+            for (int j = 0; j < letters.length; j++) {
+                letters[j] = random.nextBoolean() ? Character.toUpperCase(letters[j]) : Character.toLowerCase(letters[j]);
+            }
+            String cls = "org.example." + new String(letters) + "$Inner";
+            long now = random.nextLong();
+            long gap = random.nextLong();
+            boolean blocked = BlockEngine.onWindowSwitch(BlockEngine.SPECIAL_PKG, target, gap, now,
+                    true, true, true, true, true).block;
+            if (!BlockEngine.canAct(target, target, cls) && !CampusGuard.repeatWindow(target, cls)
+                    && blocked == (now >= 0 && gap >= 0 && gap <= now)) safe++;
+        }
+        assertEquals("随机大小写敏感类名与时间组合", 512, safe);
+    }
+
     public static void main(String[] args) {
         System.out.println("=== BlockEngine Unit Tests ===");
+        sensitiveWindows();
+        campusTimes();
+        guardFuzz();
         long now = 1000000L;
         java.util.Locale original = java.util.Locale.getDefault();
         try {

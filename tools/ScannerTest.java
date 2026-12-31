@@ -1,8 +1,12 @@
 package com.qingping.clean;
 
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 
 public final class ScannerTest {
     private static final String APP = "com.baidu.netdisk";
@@ -377,7 +381,300 @@ public final class ScannerTest {
         check(sc.find(root, 3500).coordinate, "预算恢复后仍可完整采样");
     }
 
+    private static AccessibilityNodeInfo button() {
+        AccessibilityNodeInfo b = new AccessibilityNodeInfo();
+        b.w = 120;
+        b.h = 40;
+        b.text = "sKiP 2";
+        return b;
+    }
+
+    private static void malformedTrees() {
+        // 替身的系统查询自己会递归。在最后一个兄弟节点查询时变更已查询的子树，
+        // 令兜底直接面对环、深链、共享节点和空槽，不借助替身的递归极限。
+        for (int mode = 0; mode < 5; mode++) {
+            AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+            AccessibilityNodeInfo branch = new AccessibilityNodeInfo();
+            AccessibilityNodeInfo last = new AccessibilityNodeInfo();
+            root.children.add(branch);
+            root.children.add(last);
+            int[] queries = {0};
+            int kind = mode;
+            last.onQuery = () -> {
+                if (++queries[0] != 3) return;
+                if (kind == 0) branch.children.add(root);
+                if (kind == 1) {
+                    AccessibilityNodeInfo current = branch;
+                    for (int i = 0; i < 10000; i++) {
+                        AccessibilityNodeInfo child = new AccessibilityNodeInfo();
+                        current.children.add(child);
+                        current = child;
+                    }
+                }
+                if (kind == 2) {
+                    for (int i = 0; i < 10000; i++) branch.children.add(null);
+                }
+                if (kind == 3) {
+                    branch.children.add(last);
+                    branch.children.add(last);
+                }
+                if (kind == 4) {
+                    for (int i = 0; i < 500; i++) branch.children.add(new AccessibilityNodeInfo());
+                }
+            };
+            SplashScanner sc = scanner(new SplashSession(APP, 0, false));
+            int[] visits = {2, 19, 2, 3, 120};
+            check(sc.find(root, 2100) == null && sc.incomplete() && sc.visitedNodes() == visits[mode]
+                    && root.reads == 1 && (mode != 2 || branch.reads == 1), "异常树停止采样 " + mode);
+        }
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        SplashScanner sc = scanner(new SplashSession(APP, 0, false));
+        SplashScanner.Target point = sc.find(root, 2100);
+        SplashScanner.Target hit = new SplashScanner.Target(60, 20, null, "skip", false);
+        root.onQuery = () -> { throw new IllegalStateException("窗口已失效"); };
+        check(!sc.safeCoordinate(root, point) && sc.incomplete(), "复查异常不点坐标");
+        check(sc.find(root, 2200) == null && sc.incomplete() && sc.verify(root, hit) == null
+                && sc.recheck(root, 2300, hit) == SplashScanner.Presence.UNKNOWN, "查询异常不确认消失");
+        root.onQuery = null;
+        root.children.add(null);
+        check(SplashScanner.inputFocused(root) && sc.find(root, 2500) == null && sc.incomplete(),
+                "焦点和系统查询异常均停止操作");
+        root.children.clear();
+        root.children.add(root);
+        check(sc.find(root, 2600) == null && sc.incomplete() && SplashScanner.inputFocused(root),
+                "系统替身自身遇环也不向外抛栈溢出");
+        root.children.clear();
+        for (int i = 0; i < 121; i++) root.children.add(button());
+        check(sc.find(root, 2700) == null && sc.incomplete()
+                && sc.recheck(root, 2800, hit) == SplashScanner.Presence.UNKNOWN, "过量查询结果不取首个");
+        root.children.clear();
+        root.children.add(button());
+        check(sc.find(root, 3000) != null && !sc.incomplete(), "异常后恢复");
+        check(sc.find(null, 3000) == null && sc.verify(null, hit) == null && SplashScanner.inputFocused(null)
+                && sc.recheck(null, 3000, hit) == SplashScanner.Presence.UNKNOWN, "根丢失");
+        root.className = null;
+        check(sc.find(root, 3000) == null, "活动根必须有类名");
+        root.className = "LoginActivity";
+        check(sc.find(root, 3000) == null, "敏感活动根不扫描");
+    }
+
+    private static void ownership() {
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo a = button();
+        AccessibilityNodeInfo b = button();
+        List<AccessibilityNodeInfo> released = new ArrayList<>();
+        SplashPolicy.Nodes nodes = new SplashPolicy.Nodes(root, node -> {
+            released.add(node);
+            if (node == a) throw new IllegalStateException("ROM 已释放");
+        });
+        try (SplashPolicy.Nodes batch = nodes) {
+            batch.own(root);
+            batch.own(a);
+            batch.collect(Arrays.asList(root, a, null, a, b, root, b));
+            throw new AssertionError("查询含空节点应判为不完整");
+        } catch (IllegalStateException expected) {
+            nodes.close();
+        }
+        check(released.size() == 2 && released.contains(a) && released.contains(b),
+                "根不归扫描器所有，重复、异常和未处理节点各释放一次");
+    }
+
+    private static void treeFuzz() {
+        Random random = new Random(0x771234L);
+        for (int round = 0; round < 128; round++) {
+            AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+            List<AccessibilityNodeInfo> tree = new ArrayList<>();
+            tree.add(root);
+            int size = 2 + random.nextInt(230);
+            for (int i = 1; i < size; i++) {
+                AccessibilityNodeInfo parent = tree.get(random.nextInt(tree.size()));
+                AccessibilityNodeInfo child = button();
+                child.parent = parent;
+                child.text = random.nextBoolean() ? "关闭支付" : null;
+                child.desc = random.nextBoolean() ? "Sk\u200dip" : null;
+                child.id = random.nextBoolean() ? APP + ":id/skip_password" : null;
+                child.visible = random.nextBoolean();
+                child.focused = random.nextInt(30) == 0;
+                if (random.nextInt(12) == 0) child.w = random.nextInt();
+                parent.children.add(child);
+                tree.add(child);
+            }
+            if (round % 3 == 0) tree.get(random.nextInt(size)).children.add(null);
+            if (round % 5 == 0) tree.get(random.nextInt(size)).onQuery = () -> {
+                throw new IllegalStateException("布局变化");
+            };
+            SplashScanner sc = new SplashScanner(new SplashSession(APP, 0, false),
+                    RULES.subList(0, 2), 1000, 2000, () -> 0L);
+            check(sc.find(root, 3000) == null && sc.visitedNodes() <= 120
+                    && tree.stream().mapToInt(n -> n.reads).sum() <= 119, "随机异常树 " + round);
+        }
+    }
+
+    private static void malformedRules() {
+        List<Rule> bad = Arrays.asList(null, new Rule(null, Rule.TYPE_TEXT, "skip", 0, false),
+                new Rule("*", Rule.TYPE_TEXT, null, 0, false), new Rule("*", Rule.TYPE_ID, "", 0, true),
+                new Rule("*", Rule.TYPE_TEXT, "skip", -1, false),
+                new Rule("*", Rule.TYPE_ID, "skip", 10001, true),
+                new Rule(APP, Rule.TYPE_XY, "1,1", Long.MIN_VALUE, false),
+                new Rule(APP, Rule.TYPE_IMG_AD_XY, "500,500", -1, false));
+        for (List<Rule> rules : Arrays.asList(null, List.<Rule>of(), bad)) {
+            check(!RuleMatcher.matches(rules, APP, 0, "skip", null, "skip")
+                    && new SplashScanner(new SplashSession(APP, 0, false), rules, 1000, 2000, () -> 0L)
+                    .find(new AccessibilityNodeInfo(), 3000) == null, "损坏规则不提前生效");
+        }
+        check(RuleMatcher.earliestDelay(Arrays.asList(null, bad.get(4),
+                new Rule(APP, Rule.TYPE_TEXT, "skip", 10000, false)), APP, 1, "skip", null, null) == 10000,
+                "合法最大延迟保留");
+        check(!RuleMatcher.matches(RULES, APP, 0, "Skip", "", "btn_skip_password")
+                && !CampusAdPolicy.isCloseId("ad_close_login"), "敏感 ID 优先");
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo payment = button();
+        payment.text = "关闭支付";
+        SplashScanner sc = scanner(new SplashSession(APP, 0, false));
+        SplashScanner.Target image = sc.find(root, 2100);
+        check(image != null && !sc.safeCoordinate(root, new SplashScanner.Target(10, 10, null, null, true)),
+                "未由本轮选中的坐标不能通过复核");
+        root.children.add(payment);
+        check(!sc.safeCoordinate(root, image) && scanner(new SplashSession(APP, 0, false)).find(root, 2100) == null,
+                "敏感关闭文字阻止图片坐标和派发前复核");
+        payment.text = "Sk\u200dip";
+        check(scanner(new SplashSession(APP, 0, false)).find(root, 2100) == null,
+                "不可见字符破坏关键词时不退回图片坐标");
+        AccessibilityNodeInfo b = button();
+        b.pkg = Rule.SPECIAL_PKG;
+        b.id = CampusAdPolicy.AD_CLOSE;
+        for (float top : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY,
+                -Float.MIN_VALUE, Math.nextUp(1f)}) {
+            check(!RuleMatcher.matches(RULES, APP, top, "skip", null, "skip")
+                    && CampusAdPolicy.INSTANCE.matchDelay(RULES, b.pkg, b, top) == Long.MAX_VALUE,
+                    "非法位置不接受强特征 " + top);
+        }
+        for (String s : new String[]{"跳过密码", "关闭支付", "确认", "Skip login", "登 录",
+                "Confirm", "Sign_in", "Skip\u200d", "Sk\u200bip", "跳过\ufeff", "Skip\ud800"}) {
+            b.desc = s;
+            check(!RuleMatcher.matches(RULES, APP, 0, s, "Skip", "btn_skip")
+                    && CampusAdPolicy.INSTANCE.matchDelay(RULES, b.pkg, b, .5f) == Long.MAX_VALUE,
+                    "强 ID 或另一标签不能覆盖敏感或异常文本 " + s);
+        }
+        b.desc = null;
+        check(RuleMatcher.strong("sKiP\t3") && !RuleMatcher.strong("Skip🙂")
+                && !RuleMatcher.strong("  ") && !RuleMatcher.strong(null), "大小写与代理对边界");
+        check(!RuleMatcher.strong("Skip (3") && !RuleMatcher.strong("4s) | 跳过")
+                && RuleMatcher.strong("跳过 (3秒)"), "倒计时括号成对");
+        List<Rule> excessive = Collections.nCopies(1000000, RULES.get(0));
+        check(!RuleMatcher.matches(excessive, APP, 0, "skip", null, null)
+                && new SplashScanner(new SplashSession(APP, 0, false), excessive, 1000, 2000, () -> 0L)
+                .find(button(), 100) == null, "异常规则数不遍历");
+        String huge = "a".repeat(1000000) + "_skip";
+        check(!RuleMatcher.matches(RULES, APP, 0, huge, huge, huge)
+                && !CampusAdPolicy.isCloseId(huge) && RuleMatcher.words(null).isEmpty(), "超长字段有界");
+        for (boolean builtin : new boolean[]{false, true}) {
+            Rule risky = new Rule("*", Rule.TYPE_TEXT, "(a|aa)+z", 0, builtin);
+            check(!RuleMatcher.matches(List.of(risky), APP, 0, "aaaaaz", null, null), "歧义正则 " + builtin);
+        }
+        for (int mode = 0; mode < 3; mode++) {
+            int kind = mode;
+            CharSequence broken = new CharSequence() {
+                public int length() { return kind == 2 ? Integer.MAX_VALUE : 4; }
+                public char charAt(int i) { throw new AssertionError(); }
+                public CharSequence subSequence(int a, int b) { throw new AssertionError(); }
+                public String toString() {
+                    if (kind == 2) throw new AssertionError("超限不应转换");
+                    if (kind == 1) throw new IllegalStateException();
+                    return null;
+                }
+            };
+            Rect bounds = new Rect();
+            b.getBoundsInScreen(bounds);
+            check(!RuleMatcher.matches(RULES, APP, 0, broken, "skip", "skip")
+                    && !RuleMatcher.strong(broken) && CampusAdPolicy.seconds(bounds, broken, "2S|跳过") == -1
+                    && !BlockEngine.canAct(APP, APP, broken) && !CampusGuard.repeatWindow(APP, broken)
+                    && !CampusGuard.source(broken), "不可读字符序列 " + kind);
+        }
+    }
+
+    private static void campusBoundaries() {
+        AccessibilityNodeInfo b = button();
+        b.pkg = Rule.SPECIAL_PKG;
+        b.text = null;
+        b.parent = b;
+        check(!CampusAdPolicy.isAdSource(b) && !CampusAdPolicy.isAdSource(null), "父节点环无证据");
+        for (String id : new String[]{APP + ":id/ad_close", "x/" + CampusAdPolicy.AD_CLOSE,
+                CampusAdPolicy.AD_CLOSE + ".", "app:id/x/ad_close", "ad_clоse", "x_ad_containerFake"}) {
+            b.id = id;
+            check(!CampusAdPolicy.isAdSource(b) && !CampusAdPolicy.isCloseId(id), "伪造资源 " + id);
+        }
+        b.id = null;
+        b.parent = new AccessibilityNodeInfo();
+        b.parent.pkg = b.pkg;
+        b.parent.id = CampusAdPolicy.AD_CLOSE;
+        b.parent.windowId++;
+        check(!CampusAdPolicy.isAdSource(b), "不能借其他窗口的广告证据");
+        b.parent.windowId--;
+        b.parent.id = null;
+        b.parent.onQuery = () -> { throw new IllegalStateException(); };
+        b.text = "关闭";
+        check(CampusAdPolicy.INSTANCE.matchDelay(RULES, b.pkg, b, 0) == Long.MAX_VALUE,
+                "上下文查询失败不放行");
+        Rect r = new Rect();
+        b.getBoundsInScreen(r);
+        check(CampusAdPolicy.seconds(r, null, "2s | 跳过") == 2
+                && CampusAdPolicy.seconds(r, "99秒|跳过", null) == 99, "可读倒计时");
+        for (String label : new String[]{"-2S | 跳过", "100S|跳过", "2S|\u200d跳过", "2|跳过密码",
+                "2 | 跳过🙂", "2 | 跳过\udc00", "２|跳过", "跳过 | 2s"}) {
+            check(CampusAdPolicy.seconds(r, label, null) == -1, "异常倒计时 " + label);
+        }
+        r.bottom = Integer.MAX_VALUE;
+        check(CampusAdPolicy.seconds(r, "2s|跳过", null) == -1, "高宽比乘二溢出");
+        r.left = Integer.MIN_VALUE;
+        check(CampusAdPolicy.seconds(r, "2s|跳过", null) == -1
+                && CampusAdPolicy.INSTANCE.tapX(r, b.id, null, null) == -1, "异常矩形不取中心");
+    }
+
+    private static void boundsFuzz() {
+        Random random = new Random(0x71aa2026L);
+        int[] edges = {Integer.MIN_VALUE, -100, -1, 0, 1, 30, 60, 100, 599, 600, 601,
+                999, 1000, 1999, 2000, Integer.MAX_VALUE - 10, Integer.MAX_VALUE};
+        AccessibilityNodeInfo root = new AccessibilityNodeInfo();
+        AccessibilityNodeInfo b = button();
+        root.children.add(b);
+        SplashScanner sc = scanner(new SplashSession(APP, 1000, false));
+        for (int i = 0; i < 1024; i++) {
+            b.x = edges[random.nextInt(edges.length)];
+            b.y = edges[random.nextInt(edges.length)];
+            b.w = edges[random.nextInt(edges.length)];
+            b.h = edges[random.nextInt(edges.length)];
+            boolean valid = b.x >= 0 && b.y >= 0 && b.w > 0 && b.w <= 600 && b.h > 0 && b.h <= 600
+                    && (long) b.x + b.w <= 1000 && (long) b.y + b.h <= 2000;
+            SplashScanner.Target t = sc.find(root, 1100);
+            check(valid ? t != null && t.x == b.x + b.w / 2 && t.y == b.y + b.h / 2 : t == null,
+                    "矩形边界 " + i);
+            float top = Float.intBitsToFloat(random.nextInt());
+            check(RuleMatcher.matches(RULES, APP, top, "sKiP 2", null, null) == (top >= 0 && top <= 1),
+                    "浮点位置 " + i);
+        }
+        root.w = root.h = Integer.MAX_VALUE;
+        b.w = b.h = 100;
+        b.x = b.y = Integer.MAX_VALUE - 100;
+        sc = new SplashScanner(new SplashSession(APP, 0, false), RULES, root.w, root.h, () -> 0L);
+        SplashScanner.Target hit = sc.find(root, 200);
+        check(hit.x == Integer.MAX_VALUE - 50 && hit.y == hit.x
+                && !new SplashScanner.Target(Integer.MAX_VALUE, 0, null, "skip", false).near(
+                        new SplashScanner.Target(Integer.MIN_VALUE, 0, null, "skip", false)),
+                "中心与距离不溢出");
+        root.children.clear();
+        hit = sc.find(root, 2100);
+        check(hit.coordinate && hit.x == root.w * 906L / 1000 && hit.y == root.h * 67L / 1000, "千分比不溢出");
+        check(sc.find(root, Long.MIN_VALUE) == null && sc.incomplete(), "负时间不触发");
+    }
+
     public static void main(String[] args) {
+        ownership();
+        treeFuzz();
+        malformedTrees();
+        malformedRules();
+        campusBoundaries();
+        boundsFuzz();
         isolation();
         changedIdentity();
         coordinateBudget();

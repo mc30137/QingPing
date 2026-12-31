@@ -1,6 +1,7 @@
 package com.qingping.clean;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -23,15 +24,27 @@ final class PageQuery<T> {
 
     void load(Supplier<T> read, Consumer<T> display) {
         Object request = new Object();
-        latest = request;
-        this.display = display;
-        worker.execute(() -> {
+        synchronized (this) {
+            this.display = display;
+            latest = request;
+        }
+        submit(worker, request, () -> {
             if (request != latest) return;
             T result = fetch(read);
             if (request == latest) {
-                main.execute(() -> deliver(request, result));
+                submit(main, request, () -> deliver(request, result));
             }
         });
+    }
+
+    private void submit(Executor queue, Object request, Runnable task) {
+        try {
+            queue.execute(task);
+        } catch (RejectedExecutionException e) {
+            // 主线程队列也可能在后台提交时拒绝任务，不能清掉此后发起的查询。
+            take(request);
+            log.accept(e);
+        }
     }
 
     private T fetch(Supplier<T> read) {
@@ -43,14 +56,19 @@ final class PageQuery<T> {
         }
     }
 
-    private void deliver(Object request, T result) {
-        if (request != latest) return;
+    private synchronized Consumer<T> take(Object request) {
+        if (request != latest) return null;
         Consumer<T> done = display;
         cancel();
-        done.accept(result);
+        return done;
     }
 
-    void cancel() {
+    private void deliver(Object request, T result) {
+        Consumer<T> done = take(request);
+        if (done != null) done.accept(result);
+    }
+
+    synchronized void cancel() {
         latest = null;
         display = null;
     }

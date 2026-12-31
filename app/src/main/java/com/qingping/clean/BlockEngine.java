@@ -36,7 +36,7 @@ public final class BlockEngine {
             "com.sohu.inputmethod.sogou", "com.baidu.input", "com.iflytek.inputmethod",
             "com.tencent.qqpinyin", "com.android.packageinstaller",
             "com.google.android.packageinstaller",
-            "com.miui.securitycenter", "com.miui.securitycore", "com.miui.systemAdSolution",
+            "com.miui.securitycenter", "com.miui.securitycore", "com.miui.systemadsolution",
             "com.huawei.systemmanager",
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.miui.permcenter", "com.android.permissionsmodule",
@@ -72,7 +72,7 @@ public final class BlockEngine {
      */
     private static final Set<String> PAYMENT_AND_SOCIAL_PKGS = new HashSet<>(Arrays.asList(
             "com.tencent.mm", "com.tencent.mobileqq",
-            "com.eg.android.AlipayGphone", "com.unionpay",
+            "com.eg.android.alipaygphone", "com.unionpay",
             "com.mipay.wallet", "com.miui.tsmclient",
             "com.huawei.wallet", "com.finshell.wallet",
             "com.heytap.wallet", "com.vivo.wallet",
@@ -106,32 +106,63 @@ public final class BlockEngine {
             "com.achievo.vipshop", "ctrip.android.view"
     ));
 
-    public static boolean isExcluded(String pkg) {
-        if (pkg == null || pkg.isEmpty() || EXCLUDED.contains(pkg)
-                || "com.qingping.clean".equals(pkg)) {
-            return true;
+    static boolean validPackage(String pkg) {
+        return pkg != null && pkg.length() <= 255 && validName(pkg, false);
+    }
+
+    // 不修剪、折叠或替换可疑标识符，避免使近似包名获得白名单资格。
+    private static boolean validName(String s, boolean cls) {
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return false;
+        boolean start = true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '.' && !start) {
+                start = true;
+            } else if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+                    || (!start || cls) && (c == '_' || c >= '0' && c <= '9') || cls && c == '$') {
+                start = false;
+            } else {
+                return false;
+            }
         }
+        return !start;
+    }
+
+    static String classText(CharSequence cls) {
+        if (cls == null) return null;
+        try {
+            int length = cls.length();
+            if (length <= 0 || length > 1024) return null;
+            String value = cls.toString();
+            return value != null && value.length() == length && validName(value, true) ? value : null;
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    public static boolean isExcluded(String pkg) {
+        if (!validPackage(pkg)) return true;
         String p = pkg.toLowerCase(Locale.ROOT);
-        return p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher")
-                || p.startsWith("com.google.android.gms") || p.startsWith("com.google.android.gsf")
-                || p.contains("permissioncontroller") || p.contains("credentialmanager")
-                || p.contains("intentresolver") || p.contains("healthconnect")
-                || p.contains("incallui") || p.contains("packageinstaller");
+        return EXCLUDED.contains(p) || authPackage(p)
+                || p.contains("systemui") || p.startsWith("miui.") || p.contains("launcher")
+                || p.contains("incallui");
     }
 
     /** 无开屏广告的常驻沟通/支付工具（如微信），跳过开屏扫描以避免小程序/聊天文字误触 */
     public static boolean isNoSplashPkg(String pkg) {
-        return "com.tencent.mm".equals(pkg);
+        return "com.tencent.mm".equalsIgnoreCase(pkg);
     }
 
     /** 桌面是一次新的启动入口。系统组件和支付回跳仍沿用原来的保护。 */
     static boolean isLauncher(String pkg) {
-        return pkg != null && ("com.miui.home".equals(pkg)
-                || pkg.toLowerCase(Locale.ROOT).contains("launcher"));
+        if (!validPackage(pkg)) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return !authPackage(p) && (p.equals("com.miui.home") || p.endsWith(".launcher")
+                || p.endsWith(".launcher3") || p.equals("com.google.android.apps.nexuslauncher"));
     }
 
     static boolean isCallerReturn(String from, String to, String previous, long elapsed) {
-        return from != null && to != null && !from.equals(to) && to.equals(previous)
+        return validPackage(from) && validPackage(to) && !from.equals(to) && to.equals(previous)
                 && elapsed >= 0 && elapsed < 180_000 && !isLauncher(from);
     }
 
@@ -141,7 +172,7 @@ public final class BlockEngine {
     }
 
     public static boolean isPaymentOrSocialPkg(String pkg) {
-        return pkg != null && PAYMENT_AND_SOCIAL_PKGS.contains(pkg);
+        return validPackage(pkg) && PAYMENT_AND_SOCIAL_PKGS.contains(pkg.toLowerCase(Locale.ROOT));
     }
 
     private static boolean hasAuthClassMeaning(String lower) {
@@ -153,33 +184,45 @@ public final class BlockEngine {
 
     /** 识别微信支付/登录回调页、支付宝收银台、系统生物识别或凭据弹窗 Activity */
     public static boolean isPaymentOrAuthWindow(String pkg, CharSequence className) {
-        if (className == null) {
+        if (className == null || "".equals(className)) {
             return false;
         }
-        String c = className.toString();
+        String c = classText(className);
+        if (c == null) return true;
         // 包名 AlipayGphone 自身含 pay，只在类名末段匹配这个短词。
-        String lower = c.toLowerCase(Locale.ROOT);
+        String lower = c.toLowerCase(Locale.ROOT).replace("_", "");
         String simple = lower.substring(lower.lastIndexOf('.') + 1);
-        return simple.contains("pay") || lower.contains("signin") || lower.contains("login")
+        return simple.contains("pay") || lower.contains(".pay.") || lower.contains(".payment.")
+                || lower.contains("signin") || lower.contains("login")
                 || hasAuthClassMeaning(lower) || lower.contains("cashier") || lower.contains("password")
                 || lower.contains("verify") || lower.contains("biometric") || lower.contains("permission")
-                || c.contains("WXPayEntry") || c.contains("WXEntry")
-                || c.contains("WXCustomSchemeEntry") || c.contains("WXBizEntry")
-                || c.contains("WalletPay") || c.contains("WalletIap")
-                || c.contains("OrderHandlerUI") || c.contains("WalletBrandUI")
-                || c.contains("WalletCheckPwd") || c.contains("H5PayActivity")
-                || c.contains("PayResultActivity") || c.contains("MspContainerActivity")
-                || c.contains("FlyBirdWindowActivity") || c.contains("AlipayLogin")
-                || c.contains("SDKOAuth") || c.contains("AccountPicker")
-                || c.contains("SignInHubActivity") || c.contains("BiometricPrompt")
-                || c.contains("GrantCredentials") || c.contains("Credential");
+                || lower.contains("wxpayentry") || lower.contains("wxentry")
+                || lower.contains("wxcustomschemeentry") || lower.contains("wxbizentry")
+                || lower.contains("walletpay") || lower.contains("walletiap")
+                || lower.contains("orderhandlerui") || lower.contains("walletbrandui")
+                || lower.contains("walletcheckpwd") || lower.contains("h5payactivity")
+                || lower.contains("payresultactivity") || lower.contains("mspcontaineractivity")
+                || lower.contains("flybirdwindowactivity") || lower.contains("accountpicker")
+                || lower.contains("credential") || lower.contains("verification");
     }
 
     public static boolean isAuthPrompt(String pkg, CharSequence className) {
-        if (pkg == null) {
-            return false;
-        }
-        if (pkg.equals("android") || pkg.contains("permissioncontroller")
+        if (pkg != null && pkg.length() <= 255 && authPackage(pkg.toLowerCase(Locale.ROOT))) return true;
+        if (className == null || "".equals(className)) return false;
+        String value = classText(className);
+        if (value == null) return true;
+        String c = value.toLowerCase(Locale.ROOT).replace("_", "");
+        return c.contains("grantpermissions") || c.contains("permissiondialog")
+                || c.contains("requestpermissions") || c.contains("appops")
+                || c.contains("accountpicker") || c.contains("signinhubactivity")
+                || c.contains("biometricprompt") || c.contains("credential")
+                || c.contains("xspaceresolveactivity") || c.contains("systemdialog")
+                || c.startsWith("android.") && (c.endsWith("dialog") || c.endsWith("resolveractivity")
+                || c.endsWith("chooseractivity"));
+    }
+
+    private static boolean authPackage(String pkg) {
+        return pkg.equals("android") || pkg.contains("permissioncontroller")
                 || pkg.contains("permcenter") || pkg.contains("permissionmanager")
                 || pkg.contains("permissionsmodule")
                 || pkg.contains("packageinstaller")
@@ -191,24 +234,15 @@ public final class BlockEngine {
                 || pkg.startsWith("com.google.android.gms")
                 || pkg.startsWith("com.google.android.gsf")
                 || pkg.equals("com.huawei.hwid")
-                || pkg.equals("com.xiaomi.account")) {
-            return true;
-        }
-        if (className != null) {
-            String c = className.toString();
-            if (c.contains("GrantPermissions") || c.contains("PermissionDialog")
-                    || c.contains("RequestPermissions") || c.contains("AppOps")
-                    || c.contains("AccountPicker") || c.contains("SignInHubActivity")
-                    || c.contains("BiometricPrompt") || c.contains("Credential")) {
-                return true;
-            }
-        }
-        return false;
+                || pkg.equals("com.xiaomi.account");
     }
 
     static boolean canAct(String expected, String active, CharSequence cls) {
-        return expected != null && expected.equals(active) && !isExcluded(active)
-                && !isAuthPrompt(active, cls) && !isPaymentOrAuthWindow(active, cls);
+        String name = classText(cls);
+        // 层级和解锁探测允许普通包暂缺类名，实际扫描须再次验证活动根。
+        return (name != null || cls == null && !isPaymentOrSocialPkg(active))
+                && expected != null && expected.equals(active) && !isExcluded(active)
+                && !isAuthPrompt(active, name) && !isPaymentOrAuthWindow(active, name);
     }
 
     public static boolean isAlwaysJumpTarget(String pkg) {
@@ -219,9 +253,8 @@ public final class BlockEngine {
             return true;
         }
         String p = pkg.toLowerCase(Locale.ROOT);
-        return p.contains("appmarket") || p.contains("appstore")
-                || p.endsWith(".market") || p.contains("downloader")
-                || p.contains("fastapp");
+        return p.endsWith(".appmarket") || p.endsWith(".appstore")
+                || p.endsWith(".market") || p.endsWith(".downloader") || p.endsWith(".fastapp");
     }
 
     public static boolean isJumpTarget(String pkg) {
@@ -277,6 +310,9 @@ public final class BlockEngine {
         if (!jumpEnabled) {
             return new Decision(false, "已关闭");
         }
+        if (gapMs < 0 || now < 0 || gapMs > now) {
+            return new Decision(false, "时间异常");
+        }
         if (from == null || to == null || from.equals(to)) {
             return new Decision(false, "同一应用");
         }
@@ -314,7 +350,7 @@ public final class BlockEngine {
         }
 
         // ② 专属增强应用：开屏期或 3.5s 瞬时窗口内直接拦截
-        if (special && (inSplashGuard || (gapMs >= 0 && gapMs <= SPECIAL_JUMP_WINDOW_MS))) {
+        if (special && (inSplashGuard || gapMs <= SPECIAL_JUMP_WINDOW_MS)) {
             return new Decision(true, "专属严格拦截");
         }
 
@@ -337,7 +373,7 @@ public final class BlockEngine {
         }
 
         // ⑤ 日常非开屏期：沿用 1.2s 瞬时切换 + 强落地目标 / 严格模式
-        if (gapMs < 0 || gapMs > JUMP_WINDOW_MS) {
+        if (gapMs > JUMP_WINDOW_MS) {
             return new Decision(false, "切换过慢");
         }
         if (isAlwaysJumpTarget(to)) {
