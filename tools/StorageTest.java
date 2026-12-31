@@ -113,6 +113,15 @@ public final class StorageTest {
         check(!stats.clear() && stats.summary().today == 502 && matches(stats.summary(), 502, 1, 3, 502),
                 "清空失败回滚");
         db.execSQL("DROP TRIGGER fail_clear");
+        db.execSQL("DROP TRIGGER fail_insert");
+        db.execSQL("CREATE TEMP TRIGGER ignore_delete BEFORE DELETE ON events "
+                + "BEGIN SELECT RAISE(IGNORE); END");
+        stats.record("extra", 1, null, null, START, ZONE);
+        check(matches(stats.summary(), 502, 1, 3, 502) && stats.allEvents().size() == 500,
+                "静默跳过裁剪回滚新记录");
+        check(!stats.clear() && matches(stats.summary(), 502, 1, 3, 502)
+                && stats.allEvents().size() == 500, "静默跳过删除回滚已清表");
+        db.execSQL("DROP TRIGGER ignore_delete");
         check(stats.clear() && stats.summary().today == 0 && stats.allEvents().isEmpty()
                 && stats.snapshot(false).rows.isEmpty()
                 && DatabaseUtils.queryNumEntries(db, "daily_stats") == 0, "清空全部统计");
@@ -133,6 +142,37 @@ public final class StorageTest {
         check(matches(stats.summary(), 105, 0, 105, 105), "首页汇总不受日志上限影响");
         stats.close();
         return logs;
+    }
+
+    private static void malformed(StatsDb stats) {
+        SQLiteDatabase db = stats.getWritableDatabase();
+        for (String col : new String[]{"skip", "jump"}) {
+            db.execSQL("INSERT INTO stats(pkg," + col + ") VALUES('a',9223372036854775806),('b',1)");
+            stats.record("b", col.equals("skip") ? 1 : 2, null, null, START, ZONE);
+            check(stats.summary().today == 0 && stats.snapshot(true).rows.get(1).total == 1
+                    && stats.allEvents().isEmpty(), "跨包同列合计越界回滚 " + col);
+            db.execSQL("DELETE FROM stats");
+        }
+        for (String bad : new String[]{"-1", "253402300800000", "1.5", "'bad'", "9223372036854775807"}) {
+            db.execSQL("INSERT INTO stats(pkg,last_ms) VALUES('bad'," + bad + ")");
+            db.execSQL("INSERT INTO events(pkg,type,at_ms) VALUES('bad',1," + bad + ")");
+            stats.record("bad", 1, null, null, START, ZONE);
+            for (Runnable query : new Runnable[]{stats::summary, () -> stats.snapshot(false), stats::allEvents}) {
+                try {
+                    query.run();
+                    throw new AssertionError("无效时间被读出 " + bad);
+                } catch (IllegalStateException expected) {
+                    check(DatabaseUtils.longForQuery(db, "SELECT skip FROM stats", null) == 0
+                            && DatabaseUtils.queryNumEntries(db, "daily_stats") == 0, "坏时间不重写");
+                }
+            }
+            check(stats.clear(), "允许显式清空损坏表");
+        }
+        stats.record("x", 1, new String(new char[65537]), null, START, ZONE);
+        stats.record("x", 1, "a\ud800", null, START, ZONE);
+        stats.record("x", 1, null, null, START, null);
+        check(matches(stats.summary(), 0, 0, 0, 0) && stats.allEvents().isEmpty(), "异常字段拒绝入库");
+        stats.close();
     }
 
     private static void overflow(StatsDb stats) {
@@ -243,10 +283,10 @@ public final class StorageTest {
         File out = StatsCsv.write(dir, events, pkg -> "名,\"称");
         byte[] original = Files.readAllBytes(out.toPath());
         String content = new String(original, StandardCharsets.UTF_8);
-        String header = "\uFEFF时间,应用,包名,类型,方式\n";
+        String header = "\uFEFF时间,应用,包名,类型,方式\r\n";
         check(content.startsWith(header), "CSV 编码及表头");
-        check(content.contains("\"名,\"\"称\",\"one\",\"跳过开屏\",\"\"\n")
-                && content.endsWith("\"two\",\"拦截跳转\",\"a, b\"\n"), "CSV 转义和空字段");
+        check(content.contains("\"名,\"\"称\",\"one\",\"跳过开屏\",\"\"\r\n")
+                && content.endsWith("\"two\",\"拦截跳转\",\"a, b\"\r\n"), "CSV 转义和空字段");
         try {
             StatsCsv.write(dir, events, pkg -> {
                 if ("two".equals(pkg)) throw new IllegalStateException("expected");
@@ -279,6 +319,7 @@ public final class StorageTest {
         migration(stats, path, 2, false);
         migration(stats, path, 2, true);
         counters(stats);
+        malformed(stats);
         overflow(stats);
         csv(dir);
         List<StatsDb.ShotLog> logs = longList(stats, dir);

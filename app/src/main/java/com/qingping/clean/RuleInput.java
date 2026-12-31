@@ -36,10 +36,10 @@ final class RuleInput {
     // 即使待匹配文字只有 16 字符，空匹配的大次数重复和歧义分组仍可能耗尽主线程。
     // 在 Pattern.compile 之前限制结构。语法正确性仍由平台检查。
     static boolean boundedRegex(String value) {
-        if (value.length() > 4096) return false;
+        if (!singleLine(value, 4096) || value.isEmpty()) return false;
         int[] start = new int[32];
-        int depth = 0, choices = 0, cost = 0;
-        boolean inClass = false, complexGroup = false;
+        int depth = 0, choices = 0, cost = 0, groups = 0, classes = 0;
+        boolean complexGroup = false;
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             boolean repeatGroup = complexGroup;
@@ -48,16 +48,21 @@ final class RuleInput {
                 if (value.startsWith("\\Q", i)) {
                     int end = value.indexOf("\\E", i + 2);
                     if (end == -1) break;
+                    // 空引用编译后消失，不能借此把量词与前面的复杂组隔开。
+                    if (end == i + 2) complexGroup = repeatGroup;
                     i = end + 1;
                 } else {
+                    if (value.startsWith("\\c", i)) return false;
                     i++;
                 }
-            } else if (inClass) {
-                if (c == ']') inClass = false;
             } else if (c == '[') {
-                inClass = true;
+                if (++classes > 32) return false;
+                if (i + 1 < value.length() && value.charAt(i + 1) == '^') i++;
+                if (i + 1 < value.length() && value.charAt(i + 1) == ']') i++;
+            } else if (classes > 0) {
+                if (c == ']') classes--;
             } else if (c == '(') {
-                if (depth == start.length) return false;
+                if (depth == start.length || ++groups > 128) return false;
                 start[depth++] = choices;
                 if (i + 1 < value.length() && value.charAt(i + 1) == '?') {
                     i++;
@@ -66,7 +71,8 @@ final class RuleInput {
                         if (value.charAt(j) == 'x') return false;
                     }
                 }
-            } else if (c == ')' && depth > 0) {
+            } else if (c == ')') {
+                if (depth == 0) return false;
                 complexGroup = choices != start[--depth];
             } else if (c == '|') {
                 choices++;
@@ -90,16 +96,16 @@ final class RuleInput {
                 choices++;
                 cost += 3;
             }
-            if (cost > 12) return false;
+            if (cost > 12 || choices > 128) return false;
         }
-        return true;
+        return depth == 0 && classes == 0;
     }
 
     static boolean validStored(Rule rule) {
-        if (rule.type < Rule.TYPE_TEXT || rule.type > Rule.TYPE_SPECIAL_PKG
+        if (rule == null || rule.type < Rule.TYPE_TEXT || rule.type > Rule.TYPE_SPECIAL_PKG
                 || !singleLine(rule.pkg, 255) || rule.pkg.trim().isEmpty()
                 || !Rule.validScope(rule.type, rule.pkg)
-                || !singleLine(rule.value, 4096) || rule.value.isEmpty()
+                || !singleLine(rule.value, 4096) || rule.value.trim().isEmpty()
                 || rule.delayMs < 0 || rule.delayMs > 10000) return false;
         if (Rule.isCoordinate(rule.type)) {
             int[] xy = Rule.parseXy(rule.value);
@@ -116,7 +122,8 @@ final class RuleInput {
         pkg = pkg.trim();
         if (pkg.isEmpty()) pkg = Rule.ANY;
         if (!Rule.validScope(type, pkg)) {
-            return invalid(type == Rule.TYPE_SPECIAL_PKG ? Error.SPECIAL : Error.SCOPE);
+            if (type == Rule.TYPE_SPECIAL_PKG) return invalid(Error.SPECIAL);
+            return invalid(Rule.isCoordinate(type) ? Error.SCOPE : Error.FORMAT);
         }
         value = value.trim();
         if (value.isEmpty()) {
@@ -136,6 +143,8 @@ final class RuleInput {
                 Pattern.compile(value, Pattern.CASE_INSENSITIVE);
             } catch (PatternSyntaxException e) {
                 return new RuleInput(null, Error.REGEX, e.getDescription());
+            } catch (IllegalArgumentException | StackOverflowError e) {
+                return new RuleInput(null, Error.REGEX, "正则无法编译");
             }
         }
         delayText = delayText.trim();

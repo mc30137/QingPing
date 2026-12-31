@@ -23,9 +23,14 @@ public final class StatsDb extends SQLiteOpenHelper {
     private static final String TAG = "QingPing";
     private static final String DB_NAME = "qingping_stats.db";
     private static final int DB_VERSION = 3;
+    private static final long TIME_LIMIT = 253402300800000L; // UTC 10000-01-01
+    private static final int MAX_EVENTS = 500;
+    private static final int MAX_FIELD = 65536;
     // SQLite 的整数加法溢出会提升为 REAL，Cursor.getLong 则会丢掉类型信息。
     private static final String VALID_COUNTS = "typeof(skip)='integer' AND typeof(jump)='integer' "
-            + "AND skip >= 0 AND jump >= 0 AND typeof(skip + jump)='integer'";
+            + "AND skip >= 0 AND jump >= 0 AND typeof(skip + jump)='integer' "
+            + "AND typeof(last_ms)='integer' AND last_ms >= 0 AND last_ms < " + TIME_LIMIT
+            + " AND typeof(pkg)='text' AND length(pkg) BETWEEN 1 AND " + MAX_FIELD;
     private static final String VALID_DAY = "typeof(total)='integer' AND total >= 0";
     private static final String TODAY = "SELECT COALESCE((SELECT CASE WHEN " + VALID_DAY
             + " THEN total ELSE -1 END FROM daily_stats WHERE day = ?),0)";
@@ -68,9 +73,11 @@ public final class StatsDb extends SQLiteOpenHelper {
             pkg = row.getString(1);
             type = eventType(row);
             atMs = row.getLong(3);
-            if (!validEvent(pkg, type, atMs)) throw new IllegalStateException("无效截图明细");
             how = row.getString(4);
             shot = row.getString(5);
+            if (!validEvent(pkg, type, atMs) || !validField(how) || !validField(shot)) {
+                throw new IllegalStateException("无效截图明细");
+            }
         }
     }
 
@@ -128,7 +135,9 @@ public final class StatsDb extends SQLiteOpenHelper {
             LocalDate today = LocalDate.now(zone);
             for (LocalDate day : new LocalDate[]{today.minusDays(1), today}) {
                 db.execSQL("INSERT INTO daily_stats(day, total) SELECT ?, COUNT(*) FROM events "
-                                + "WHERE at_ms >= ? AND at_ms < ?",
+                                + "WHERE at_ms >= ? AND at_ms < ? AND typeof(at_ms)='integer' "
+                                + "AND typeof(type)='integer' AND type IN (1,2) "
+                                + "AND typeof(pkg)='text' AND length(pkg) BETWEEN 1 AND " + MAX_FIELD,
                         new Object[]{day.toEpochDay(), day.atStartOfDay(zone).toInstant().toEpochMilli(),
                                 day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()});
             }
@@ -151,7 +160,7 @@ public final class StatsDb extends SQLiteOpenHelper {
      * @param shot 测试模式下「点击之前」的截图绝对路径，未开启时为 null
      */
     synchronized void record(String pkg, int type, String how, String shot, long now, ZoneId zone) {
-        if (!validEvent(pkg, type, now)) {
+        if (!validEvent(pkg, type, now) || !validField(how) || !validField(shot) || zone == null) {
             return;
         }
         try {
@@ -163,7 +172,9 @@ public final class StatsDb extends SQLiteOpenHelper {
                 String col = type == TYPE_JUMP ? "jump" : "skip";
                 try (SQLiteStatement update = db.compileStatement("UPDATE stats SET " + col + " = "
                         + col + " + 1, last_ms = ? WHERE pkg = ? AND " + VALID_COUNTS
-                        + " AND skip + jump < " + Long.MAX_VALUE)) {
+                        + " AND skip + jump < " + Long.MAX_VALUE
+                        // 单包仍可自增时，同列跨包 SUM 也可能溢出。
+                        + " AND (SELECT SUM(" + col + ") FROM stats) < " + Long.MAX_VALUE)) {
                     update.bindLong(1, now);
                     update.bindString(2, pkg);
                     if (update.executeUpdateDelete() != 1) throw new IllegalStateException("应用计数异常");
@@ -186,7 +197,10 @@ public final class StatsDb extends SQLiteOpenHelper {
                     throw new IllegalStateException("明细未写入");
                 }
                 db.execSQL("DELETE FROM events WHERE id NOT IN "
-                        + "(SELECT id FROM events ORDER BY id DESC LIMIT 500)");
+                        + "(SELECT id FROM events ORDER BY id DESC LIMIT " + MAX_EVENTS + ")");
+                if (DatabaseUtils.queryNumEntries(db, "events") > MAX_EVENTS) {
+                    throw new IllegalStateException("明细裁剪失败");
+                }
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
@@ -197,8 +211,21 @@ public final class StatsDb extends SQLiteOpenHelper {
     }
 
     static boolean validEvent(String pkg, int type, long atMs) {
-        return pkg != null && !pkg.isEmpty() && (type == TYPE_SKIP || type == TYPE_JUMP)
-                && atMs >= 0 && atMs < 253402300800000L; // UTC 10000-01-01
+        return pkg != null && !pkg.isEmpty() && validField(pkg) && !pkg.trim().isEmpty()
+                && (type == TYPE_SKIP || type == TYPE_JUMP) && atMs >= 0 && atMs < TIME_LIMIT;
+    }
+
+    // SQLite 和 UTF-8 编码前先拒绝残缺代理对，避免写入后静默变成替换字符。
+    static boolean validField(String value) {
+        if (value == null) return true;
+        if (value.length() > MAX_FIELD) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (Character.isLowSurrogate(ch)) return false;
+            if (Character.isHighSurrogate(ch)
+                    && (++i == value.length() || !Character.isLowSurrogate(value.charAt(i)))) return false;
+        }
+        return true;
     }
 
     private static int eventType(Cursor row) {
@@ -218,6 +245,7 @@ public final class StatsDb extends SQLiteOpenHelper {
         final int apps;
 
         Summary(long skips, long jumps, int apps, long today) {
+            if (apps < 0) throw new IllegalStateException("应用数为负");
             this.skips = count(skips);
             this.jumps = count(jumps);
             this.apps = apps;
@@ -272,10 +300,16 @@ public final class StatsDb extends SQLiteOpenHelper {
 
     synchronized List<Event> allEvents() {
         List<Event> out = new ArrayList<>();
+        int remaining = 4 * 1024 * 1024; // 限制损坏库一次导出快照保留的 UTF-16 单元。
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id, pkg, type, at_ms, how FROM events ORDER BY at_ms DESC, id DESC", null)) {
             while (c.moveToNext()) {
-                out.add(new Event(c.getString(1), eventType(c), c.getLong(3), c.getString(4)));
+                Event event = new Event(c.getString(1), eventType(c), c.getLong(3), c.getString(4));
+                if (out.size() >= MAX_EVENTS || !validEvent(event.pkg, event.type, event.atMs)
+                        || !validField(event.how)) throw new IllegalStateException("无效统计明细");
+                remaining -= event.pkg.length() + (event.how == null ? 0 : event.how.length());
+                if (remaining < 0) throw new IllegalStateException("统计明细过大");
+                out.add(event);
             }
         }
         return out;
@@ -308,6 +342,12 @@ public final class StatsDb extends SQLiteOpenHelper {
                 db.execSQL("DELETE FROM stats");
                 db.execSQL("DELETE FROM daily_stats");
                 db.execSQL("DELETE FROM events");
+                // RAISE(IGNORE) 不抛异常，也不能让部分清空提交。
+                if (DatabaseUtils.queryNumEntries(db, "stats") != 0
+                        || DatabaseUtils.queryNumEntries(db, "daily_stats") != 0
+                        || DatabaseUtils.queryNumEntries(db, "events") != 0) {
+                    throw new IllegalStateException("统计未完全清空");
+                }
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();

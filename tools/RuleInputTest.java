@@ -14,6 +14,7 @@ public final class RuleInputTest {
     }
 
     public static void main(String[] args) {
+        fuzz();
         String pkg = "test.app";
         for (String bad : new String[]{"\ufeffskip", "a\nb", "x\r", "\0", "\ufffd", "\ud800", "x".repeat(4097)}) {
             invalid(Rule.TYPE_TEXT, pkg, bad, "", RuleInput.Error.FORMAT);
@@ -66,5 +67,40 @@ public final class RuleInputTest {
                 && RuleMatcher.matches(java.util.List.of(global), pkg, 0, "Skip", null, huge),
                 "超长 ID 不参与匹配，独立的文字仍可用");
         System.out.println("RuleInputTest passed: " + checks);
+    }
+
+    private static void fuzz() {
+        check(!RuleInput.validStored(null) && !RuleInput.boundedRegex(null)
+                && new Rule("*", 0, null, 0, false).pattern() == null
+                && !new Rule("*", 0, "x", 0, false).matchesPkg(null), "空规则不执行");
+        for (String bad : new String[]{null, "null", "a..b", "a.", "a.*", ".b", "p\u200dq"}) {
+            check(!RuleInput.validStored(new Rule(bad, Rule.TYPE_ID, "skip", 0, false))
+                    && RuleInput.parse(Rule.TYPE_XY, bad, "1,2", "").rule == null, "损坏的包范围");
+        }
+        for (String bad : new String[]{"(a+)" + "\\Q\\E".repeat(3) + "+", "(a|aa)\\Q\\E{256}",
+                "(a?)[a-z&&[^b]]".repeat(130), "(".repeat(33) + ")".repeat(33),
+                "[".repeat(2000) + "a" + "]".repeat(2000), "()".repeat(2000), "a|".repeat(900),
+                "\\c[(a+)+", "a{257}", "(?i)(?:a+)*", "(?x:a + )+"}) {
+            invalid(Rule.TYPE_TEXT, "*", bad, "", RuleInput.Error.REGEX);
+            check(new Rule("*", 0, bad, 0, false).pattern() == null, "直接编译同样受限");
+        }
+        for (String regex : new String[]{"[a-z&&[^b]]+", "[]a]+", "\\Q(a+)+\\E", "a{0,256}"}) {
+            check(RuleInput.parse(0, "*", regex, "").rule != null, "正常字符类和字面量 " + regex);
+        }
+        java.util.Random random = new java.util.Random(0x77a2);
+        String alphabet = "\\QE?i:x+*|[](){}^,$012ab跳过";
+        for (int n = 0; n < 1024; n++) {
+            StringBuilder s = new StringBuilder();
+            int size = 1 + random.nextInt(64);
+            for (int i = 0; i < size; i++) s.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            String raw = s.toString();
+            boolean parsed = RuleInput.parse(0, "*", raw, "0").rule != null;
+            check(parsed == RuleInput.validStored(new Rule("*", 0, raw, 0, false)),
+                    "表单和存储解析一致 " + n);
+        }
+        for (int i = 0; i < 256; i++) {
+            String raw = "x".repeat(i) + (char) (0xd800 + random.nextInt(2048)) + "y";
+            invalid(Rule.TYPE_ID, "*", raw, "", RuleInput.Error.FORMAT);
+        }
     }
 }

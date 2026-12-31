@@ -7,26 +7,27 @@ import java.util.Set;
 final class ServiceBinding<T> {
     private volatile T current;
     private final Set<Runnable> observers = new HashSet<>();
+    private long revision;
 
     T current() {
         return current;
     }
 
     void connect(T service) {
+        if (service == null) return;
         boolean wasDisconnected = current == null;
         current = service;
         if (wasDisconnected) notifyObservers();
     }
 
     void disconnect(T service) {
-        if (current != service) return;
+        if (service == null || current != service) return;
         current = null;
         notifyObservers();
     }
 
     void observe(Runnable observer) {
-        observers.add(observer);
-        observer.run();
+        if (observer != null && observers.add(observer)) observer.run();
     }
 
     void remove(Runnable observer) {
@@ -34,8 +35,11 @@ final class ServiceBinding<T> {
     }
 
     private void notifyObservers() {
+        long batch = ++revision;
         for (Runnable observer : new HashSet<>(observers)) {
-            observer.run();
+            // 回调可以同步解绑或移除其他页面，旧批次不能重复广播新状态。
+            if (revision != batch) break;
+            if (observers.contains(observer)) observer.run();
         }
     }
 }

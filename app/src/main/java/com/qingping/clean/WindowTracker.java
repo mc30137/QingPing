@@ -1,6 +1,6 @@
 package com.qingping.clean;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -9,13 +9,16 @@ import java.util.function.BooleanSupplier;
 final class WindowTracker {
     static final long SPLASH_MS = 12_000;
     static final long SPECIAL_MS = 300_000;
-    private final Map<String, Long> windowEnter = new HashMap<>();
+    private final Map<String, Long> windowEnter = new LinkedHashMap<>();
     private final JumpState jumpState;
     private String lastPkg;
     private long lastWindowAt;
     private String prevPkg;
     private long prevPkgSwitchAt;
-    private long lastWinCheckAt;
+    private long lastWinCheckAt = -1;
+    private long lastOpenAt;
+    private long ownerRevision;
+    private long lastClickAt;
     final CampusGuard campus = new CampusGuard();
 
     WindowTracker() {
@@ -39,7 +42,8 @@ final class WindowTracker {
     }
 
     boolean onUserClick(String pkg, long now, boolean adSource) {
-        if (protectedWindow() || !jumpState.recordUserClick(pkg, now)) return false;
+        if (stale(now) || protectedWindow() || !jumpState.recordUserClick(pkg, now)) return false;
+        lastClickAt = now;
         if (campusForeground()) {
             jumpState.associateClick(lastPkg);
             if (adSource && lastPkg.equals(pkg)) campus.adInteraction(now);
@@ -49,19 +53,21 @@ final class WindowTracker {
     }
 
     void resetSession() {
+        ownerRevision++;
         campus.clear();
         jumpState.resetSession();
         lastPkg = prevPkg = null;
-        lastWindowAt = prevPkgSwitchAt = lastWinCheckAt = 0;
+        lastWindowAt = prevPkgSwitchAt = lastOpenAt = lastClickAt = 0;
+        lastWinCheckAt = -1;
         windowEnter.clear();
     }
 
     void onAutoClick(String pkg, long now, int window, String id) {
-        jumpState.recordAutoClick(pkg, now, window, id);
+        if (!stale(now)) jumpState.recordAutoClick(pkg, now, window, id);
     }
 
     void onShake(long now) {
-        if (!protectedWindow() && lastPkg != null) {
+        if (!stale(now) && !protectedWindow() && lastPkg != null) {
             jumpState.recordShake(lastPkg, now);
         }
     }
@@ -71,7 +77,7 @@ final class WindowTracker {
     }
 
     void campusAdInteraction(long now) {
-        if (campusForeground()) {
+        if (!stale(now) && campusForeground()) {
             campus.adInteraction(now);
         }
     }
@@ -133,7 +139,8 @@ final class WindowTracker {
 
     // 同包广告页不经过跨包提交。中转层只提供证据，不在其上返回。
     CampusWindow campusWindow(String pkg, CharSequence cls, int window, long now, Options options) {
-        if (!options.enhanced || !options.jump || !campusForeground() || protectedWindow()) {
+        if (stale(now) || options == null || !options.enhanced || !options.jump
+                || !campusForeground() || protectedWindow()) {
             return CampusWindow.NORMAL;
         }
         if (CampusGuard.systemRelay(pkg, cls)) return CampusWindow.RELAY;
@@ -179,9 +186,17 @@ final class WindowTracker {
                 || p.startsWith("com.miui.") || p.contains("launcher");
     }
 
+    private static boolean pipMenu(String cls) {
+        return "com.android.wm.shell.pip.phone.PipMenuActivity".equals(cls)
+                || "com.android.systemui.pip.phone.PipMenuActivity".equals(cls)
+                || "com.android.wm.shell.pip.phone.PipMenuView".equals(cls);
+    }
+
     private static boolean scanAllowed(String pkg, CharSequence cls) {
-        return pkg != null && !"null".equals(pkg) && !systemUi(pkg)
-                && !BlockEngine.isNoSplashPkg(pkg) && BlockEngine.canAct(pkg, pkg, cls);
+        String name = BlockEngine.classText(cls);
+        return (cls == null || name != null) && !pipMenu(name)
+                && BlockEngine.validPackage(pkg) && !systemUi(pkg)
+                && !BlockEngine.isNoSplashPkg(pkg) && BlockEngine.canAct(pkg, pkg, name);
     }
 
     private boolean returning(String pkg, long now) {
@@ -197,8 +212,21 @@ final class WindowTracker {
                 || now - session.confirmedAt <= BlockEngine.POST_SKIP_GRACE_MS;
     }
 
+    // 层级和解锁开窗独立计时，不得刷新跨包来源或跳转间隔。
+    private boolean stale(long now) {
+        return now < lastWindowAt || now < lastOpenAt || now < lastClickAt;
+    }
+
     private void open(String pkg, long now) {
-        windowEnter.entrySet().removeIf(e -> now - e.getValue() > SPECIAL_MS);
+        lastOpenAt = now;
+        windowEnter.remove(pkg);
+        // 以开窗顺序淘汰，避免高频切包时反复遍历整个缓存。
+        var entries = windowEnter.entrySet().iterator();
+        while (entries.hasNext()) {
+            long start = entries.next().getValue();
+            if (windowEnter.size() < 1024 && now - start <= SPECIAL_MS) break;
+            entries.remove();
+        }
         windowEnter.put(pkg, now);
     }
 
@@ -207,7 +235,7 @@ final class WindowTracker {
     }
 
     boolean dueForProbe(long now) {
-        if (lastWinCheckAt != 0 && now - lastWinCheckAt < 250) {
+        if (stale(now) || lastWinCheckAt >= 0 && now - lastWinCheckAt < 250) {
             return false;
         }
         lastWinCheckAt = now;
@@ -215,7 +243,7 @@ final class WindowTracker {
     }
 
     boolean onWindowsChanged(String fg, CharSequence cls, long now, SplashSession active) {
-        if ((campusForeground() && jumpState.hasRecentUserClick(lastPkg, now))
+        if (stale(now) || (campusForeground() && jumpState.hasRecentUserClick(lastPkg, now))
                 || protectedWindow() || lastPkg == null || lastPkg.equals(fg) || !scanAllowed(fg, cls)
                 || jumpState.isAbandoned(lastPkg, fg)
                 || scanning(fg, active, now)
@@ -234,7 +262,7 @@ final class WindowTracker {
     enum Probe { RETRY, ALREADY_OPEN, OPEN }
 
     Probe onUnlock(String fg, CharSequence cls, long now, boolean focused) {
-        if (!scanAllowed(fg, cls) || fg.equals(protectedPkg)
+        if (stale(now) || !scanAllowed(fg, cls) || fg.equals(protectedPkg)
                 || (protectedWindow() && !focused) || jumpState.isAbandoned(lastPkg, fg)) {
             return Probe.RETRY;
         }
@@ -249,14 +277,16 @@ final class WindowTracker {
     }
 
     static boolean ignoredState(String pkg, CharSequence className) {
-        String cls = className == null ? "" : className.toString();
-        return pkg == null || pkg.isEmpty() || cls.isEmpty() || BlockEngine.isAuthPrompt(pkg, className)
+        String cls = BlockEngine.classText(className);
+        return !BlockEngine.validPackage(pkg) || cls == null || pipMenu(cls) || BlockEngine.isAuthPrompt(pkg, cls)
                 || isSystemUiWindow(pkg) || cls.startsWith("android.widget.")
                 || cls.startsWith("android.view.") || cls.contains("Toast");
     }
 
     // 支付等敏感页仅恢复已核实的归属，不能进入任何动作判定。
     void recoverOwner(String pkg, long now) {
+        if (stale(now) || !BlockEngine.validPackage(pkg) || BlockEngine.isAuthPrompt(pkg, null)) return;
+        ownerRevision++;
         if (!pkg.equals(lastPkg)) {
             prevPkg = lastPkg;
             prevPkgSwitchAt = now;
@@ -273,7 +303,9 @@ final class WindowTracker {
 
     Change onState(String pkg, CharSequence className, long now, SplashSession active, Options options,
                    BooleanSupplier verifyNewOwner) {
-        if (ignoredState(pkg, className) || protectedWindow()) {
+        className = BlockEngine.classText(className);
+        if (stale(now) || options == null || verifyNewOwner == null
+                || ignoredState(pkg, className) || protectedWindow()) {
             return new Change(Action.IGNORE, lastPkg, 0, false, null);
         }
         String from = lastPkg;
@@ -306,9 +338,12 @@ final class WindowTracker {
                 return new Change(Action.BLOCK, from, gap, back, decision);
             }
         }
-        if (changed && !verifyNewOwner.getAsBoolean()) {
+        long revision = ownerRevision;
+        if (changed && (!verifyNewOwner.getAsBoolean() || revision != ownerRevision
+                || protectedWindow() || stale(now))) {
             return new Change(Action.IGNORE, from, gap, back, null);
         }
+        ownerRevision++;
         if (BlockEngine.isLauncher(pkg)) {
             prevPkg = null;
             prevPkgSwitchAt = 0;

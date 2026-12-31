@@ -14,14 +14,70 @@ public final class StorageHostTest {
         if (!ok) throw new AssertionError();
     }
 
+    private static void boundaries(Path dir) throws Exception {
+        for (long time : new long[]{Long.MIN_VALUE, -1, 0, 1, 253402300799999L, 253402300800000L, Long.MAX_VALUE}) {
+            for (int type : new int[]{Integer.MIN_VALUE, -1, 0, 1, 2, 3, Integer.MAX_VALUE}) {
+                check(StatsDb.validEvent("app", type, time)
+                        == (time >= 0 && time <= 253402300799999L && (type == 1 || type == 2)));
+            }
+        }
+        try {
+            new StatsDb.Summary(0, 0, -1, 0);
+            throw new AssertionError("负应用数");
+        } catch (IllegalStateException expected) {}
+        check(RuleStore.specialPkgs(null).isEmpty() && RuleStore.specialPkgs(Arrays.asList(null,
+                new Rule(Rule.SPECIAL_PKG, 4, null, 0, false))).isEmpty());
+        String escaped = "\\u8df3".repeat(4096);
+        check(RuleStore.validEncoding("[\"" + escaped + "\"]")
+                && !RuleStore.validEncoding("[\"" + escaped + "a\"]"));
+        for (int i = 0; i < 128; i++) {
+            char c = (char) i;
+            check(RuleStore.validEncoding("[\"\\" + c + "\"]") == ("\"\\/bfnrt".indexOf(c) >= 0));
+        }
+        List<StatsDb.Event> rows = new ArrayList<>();
+        List<String> expected = new ArrayList<>();
+        for (String prefix : new String[]{"", "\r\n", "\t\u001f", "\u00a0", "\u200b", "\ufeff",
+                "\u2028\u2029", "\u3000", "\u0085", "\u2066\u200e"}) {
+            for (char op : "=+-@＝＋－＠﹦﹢﹣﹫−".toCharArray()) {
+                String raw = prefix + op + "1,\"跳过😀\"";
+                String safe = "\"'" + prefix.replaceAll("[\\p{Cc}\\u2028\\u2029]", " ")
+                        + op + "1,\"\"跳过😀\"\"\"";
+                rows.add(new StatsDb.Event(raw, 2, 0, raw));
+                expected.add("," + safe + "," + safe + ",\"拦截跳转\"," + safe);
+            }
+        }
+        Path csv = StatsCsv.write(dir.toFile(), rows, pkg -> pkg).toPath();
+        String[] lines = Files.readString(csv).split("\r\n", -1);
+        check(lines.length == rows.size() + 2 && lines[0].equals("\ufeff时间,应用,包名,类型,方式")
+                && lines[lines.length - 1].isEmpty());
+        for (int i = 0; i < rows.size(); i++) check(lines[i + 1].endsWith(expected.get(i)));
+        String max = "😀".repeat(32768);
+        StatsCsv.write(dir.toFile(), List.of(new StatsDb.Event("x", 1, 0, max)), pkg -> null);
+        check(Files.readString(csv).endsWith(",\"\",\"x\",\"跳过开屏\",\"" + max + "\"\r\n"));
+        byte[] previous = Files.readAllBytes(csv);
+        for (StatsDb.Event bad : new StatsDb.Event[]{null, new StatsDb.Event(null, 1, 0, ""),
+                new StatsDb.Event(" ", 1, 0, ""), new StatsDb.Event("\udc00", 1, 0, ""),
+                new StatsDb.Event(max + "x", 1, 0, ""), new StatsDb.Event("x", 2, 0, max + "x"),
+                new StatsDb.Event("x", 1, 0, "a\ud800")}) {
+            try {
+                StatsCsv.write(dir.toFile(), Arrays.asList(rows.get(0), bad), pkg -> pkg);
+                throw new AssertionError("无效尾行不能替换旧文件");
+            } catch (IOException expectedFailure) {
+                check(Arrays.equals(previous, Files.readAllBytes(csv))
+                        && !Files.exists(dir.resolve("qingping_stats.csv.tmp")));
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args[0]);
+        boundaries(dir);
         List<Rule> rules = new ArrayList<>();
         for (int i = 0; i < 1000; i++) {
             rules.add(RuleInput.parse(Rule.TYPE_SPECIAL_PKG, Rule.SPECIAL_PKG, "", "").rule);
-            rules.add(RuleInput.parse(Rule.TYPE_ID, "app." + i, "skip" + i, "").rule);
+            rules.add(RuleInput.parse(Rule.TYPE_ID, "app.p" + i, "skip" + i, "").rule);
         }
-        check(RuleStore.specialPkgs(rules).equals(java.util.Set.of(Rule.SPECIAL_PKG)));
+        check(!rules.contains(null) && RuleStore.specialPkgs(rules).equals(java.util.Set.of(Rule.SPECIAL_PKG)));
         android.database.Cursor cursor = (android.database.Cursor) java.lang.reflect.Proxy.newProxyInstance(
                 StorageHostTest.class.getClassLoader(), new Class<?>[]{android.database.Cursor.class},
                 (obj, method, params) -> {

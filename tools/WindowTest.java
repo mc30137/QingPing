@@ -26,6 +26,51 @@ public final class WindowTest {
         return w.onState(pkg, "MainActivity", time, null, SETTINGS);
     }
 
+    private static void regressions() {
+        WindowTracker w = new WindowTracker();
+        check(!w.dueForProbe(-1) && w.dueForProbe(0) && !w.dueForProbe(0)
+                && !w.dueForProbe(249) && w.dueForProbe(250), "零时刻只探测一次");
+        state(w, APP, 1000);
+        w.protect(AUTH, 7);
+        check(w.onUnlock(APP, "Main", 999, true) == RETRY && w.sameProtectedWindow(7),
+                "回退时间不能解除授权保护");
+        w.protect(null);
+        check(w.onUnlock(APP, "Main", 10000, true) == OPEN, "新窗口独立计时");
+        for (long bad : new long[]{Long.MIN_VALUE, -1, 0, 999, 9999}) {
+            w.recoverOwner(TARGET, bad);
+            check(state(w, TARGET, bad).action == IGNORE && APP.equals(w.currentPkg())
+                    && !w.onWindowsChanged(HOME, "Main", bad, null)
+                    && w.onUnlock(APP, "Main", bad, true) == RETRY, "回退不提交 " + bad);
+        }
+        check(state(w, APP, 10001).gap == 9001, "回退与补扫不污染来源计时");
+        for (String bad : new String[]{null, "", " ", "null", "x".repeat(1025), "x\u0000y",
+                "com.android.wm.shell.pip.phone.PipMenuActivity", "com.android.systemui.pip.phone.PipMenuActivity"}) {
+            check(w.onState(TARGET, bad, 10002, null, SETTINGS).action == IGNORE
+                    && APP.equals(w.currentPkg()), "缺失、畸形类名或画中画菜单不提交");
+        }
+        w.recoverOwner(null, 11000);
+        w.recoverOwner(AUTH, 11000);
+        check(APP.equals(w.currentPkg()) && WindowTracker.ignoredState("bad pkg", "Main"), "拒绝异常归属");
+        check(w.onUserClick(APP, 10900) && state(w, TARGET, 10899).action == IGNORE
+                && !w.onUserClick(TARGET, 10800) && w.jumpState().hasRecentUserClick(APP, 11000),
+                "回退不能绕过或覆盖人工点击保护");
+        check(w.onState("reader.app", "Main", 11000, null, SETTINGS, () -> {
+            w.resetSession();
+            return true;
+        }).action == IGNORE && w.currentPkg() == null, "复核期间重绑作废旧事件");
+        java.util.Random random = new java.util.Random(7123);
+        WindowTracker.Options off = new WindowTracker.Options(false, false, false, false);
+        String owner = null;
+        for (int i = 0; i < 2048; i++) {
+            String pkg = "reader.p" + i;
+            boolean focused = random.nextBoolean();
+            WindowTracker.Change change = w.onState(pkg, "Reader", i, null, off, () -> focused);
+            if (focused) owner = pkg;
+            check(java.util.Objects.equals(owner, w.currentPkg())
+                    && change.action == (focused ? START : IGNORE), "快速焦点切换 " + i);
+        }
+    }
+
     private static void windows() {
         WindowTracker w = new WindowTracker();
         check(w.dueForProbe(1000) && !w.dueForProbe(1249) && w.dueForProbe(1250), "层级节流");
@@ -288,6 +333,7 @@ public final class WindowTest {
     }
 
     public static void main(String[] args) {
+        regressions();
         windows();
         campus();
         campusRedirects();

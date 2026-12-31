@@ -22,11 +22,17 @@ public final class Prefs {
     }
 
     static SharedPreferences sp(Context c) {
-        return c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        Context app = c.getApplicationContext();
+        return (app == null ? c : app).getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
     public static boolean bool(Context c, String key, boolean def) {
-        return sp(c).getBoolean(key, def);
+        if (c == null || key == null) return def;
+        try {
+            return sp(c).getBoolean(key, def);
+        } catch (ClassCastException badValue) {
+            return def;
+        }
     }
 
     public static void setBool(Context c, String key, boolean value) {
@@ -34,7 +40,12 @@ public final class Prefs {
     }
 
     public static int intValue(Context c, String key, int def) {
-        return sp(c).getInt(key, def);
+        if (c == null || key == null) return def;
+        try {
+            return sp(c).getInt(key, def);
+        } catch (ClassCastException badValue) {
+            return def;
+        }
     }
 
     public static void setInt(Context c, String key, int value) {
@@ -42,7 +53,13 @@ public final class Prefs {
     }
 
     public static String str(Context c, String key, String def) {
-        return sp(c).getString(key, def);
+        if (c == null || key == null) return def;
+        try {
+            String value = sp(c).getString(key, def);
+            return value == null ? def : value;
+        } catch (ClassCastException badValue) {
+            return def;
+        }
     }
 
     public static void setStr(Context c, String key, String value) {

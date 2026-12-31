@@ -20,24 +20,29 @@ final class StatsCsv {
 
     static File write(File dir, List<StatsDb.Event> events, Function<String, String> label)
             throws IOException {
+        if (dir == null || events == null || label == null) throw new IOException("缺少统计导出参数");
         File out = new File(dir, "qingping_stats.csv");
         File temp = new File(dir, "qingping_stats.csv.tmp");
-        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
         // 旧临时文件可能与正式导出指向同一文件。先解除目录项，再独占创建。
         if (Files.isRegularFile(temp.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.delete(temp.toPath());
         BufferedWriter output = Files.newBufferedWriter(temp.toPath(), StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW);
         try {
             try (BufferedWriter writer = output) {
-                writer.write("\uFEFF时间,应用,包名,类型,方式\n");
+                writer.write("\uFEFF时间,应用,包名,类型,方式\r\n");
                 for (StatsDb.Event event : events) {
-                    if (!StatsDb.validEvent(event.pkg, event.type, event.atMs)) {
+                    if (event == null || !StatsDb.validEvent(event.pkg, event.type, event.atMs)) {
                         throw new IOException("无效统计明细");
                     }
-                    writer.write(field(format.format(new Date(event.atMs))) + ","
-                            + field(label.apply(event.pkg)) + "," + field(event.pkg) + ","
-                            + field(event.type == StatsDb.TYPE_JUMP ? "拦截跳转" : "跳过开屏") + ","
-                            + field(event.how) + "\n");
+                    writer.write(field(format.format(new Date(event.atMs))));
+                    writer.write(',');
+                    writer.write(field(label.apply(event.pkg)));
+                    writer.write(',');
+                    writer.write(field(event.pkg));
+                    writer.write(event.type == StatsDb.TYPE_JUMP ? ",\"拦截跳转\"," : ",\"跳过开屏\",");
+                    writer.write(field(event.how));
+                    writer.write("\r\n");
                 }
             }
             Files.move(temp.toPath(), out.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -49,7 +54,7 @@ final class StatsCsv {
 
     private static String field(String value) throws IOException {
         if (value == null) return "\"\"";
-        if (value.length() > 65536) throw new IOException("统计字段过长");
+        if (!StatsDb.validField(value)) throw new IOException("统计字段过长或编码无效");
         StringBuilder text = new StringBuilder(value.length() + 2);
         text.append('"');
         boolean leading = true;
@@ -58,7 +63,7 @@ final class StatsCsv {
             i += Character.charCount(c);
             if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029') c = ' ';
             if (leading && !Character.isSpaceChar(c) && Character.getType(c) != Character.FORMAT) {
-                if ("=+-@＝＋－＠".indexOf(c) >= 0) text.insert(1, '\'');
+                if ("=+-@＝＋－＠﹦﹢﹣﹫−".indexOf(c) >= 0) text.insert(1, '\'');
                 leading = false;
             }
             if (c == '"') text.append('"');

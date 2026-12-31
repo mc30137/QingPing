@@ -1,7 +1,6 @@
 package com.qingping.clean;
 
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /** 一条拦截规则。内置规则由代码提供，自定义规则由用户添加并保存在本机。 */
 public final class Rule {
@@ -35,22 +34,23 @@ public final class Rule {
     }
 
     public boolean matchesPkg(String target) {
+        if (!BlockEngine.validPackage(target)) return false;
         if (type == TYPE_SPECIAL_PKG || isCoordinate(type)) {
             return validScope(type, pkg) && pkg.equals(target);
         }
-        return ANY.equals(pkg) || (target != null && target.equalsIgnoreCase(pkg));
+        return ANY.equals(pkg) || target.equalsIgnoreCase(pkg);
     }
 
     /** 存储校验与匹配共用编译结果。异常输入不参与匹配或读改写。 */
     public Pattern pattern() {
-        if (type != TYPE_TEXT) {
+        if (type != TYPE_TEXT || value == null || value.isEmpty()) {
             return null;
         }
         if (pattern == null) {
-            if (!builtin && !RuleInput.boundedRegex(value)) return null;
+            if (!(builtin && RuleMatcher.SKIP_REGEX.equals(value)) && !RuleInput.boundedRegex(value)) return null;
             try {
                 pattern = Pattern.compile(value, Pattern.CASE_INSENSITIVE);
-            } catch (PatternSyntaxException e) {
+            } catch (IllegalArgumentException | StackOverflowError e) {
                 return null;
             }
         }
@@ -67,20 +67,21 @@ public final class Rule {
         if (type == TYPE_SPECIAL_PKG) {
             return SPECIAL_PKG.equals(pkg);
         }
-        return !isCoordinate(type) || (pkg != null && !pkg.trim().isEmpty() && !pkg.contains("*"));
+        return type >= TYPE_TEXT && type <= TYPE_IMG_AD_XY
+                && (BlockEngine.validPackage(pkg) || !isCoordinate(type) && ANY.equals(pkg));
     }
 
     static int[] parseXy(String value) {
-        if (value == null) {
+        if (value == null || value.length() > 4096) {
             return null;
         }
-        String[] parts = value.split(",", -1);
-        if (parts.length != 2) {
+        int comma = value.indexOf(',');
+        if (comma < 0 || comma != value.lastIndexOf(',')) {
             return null;
         }
         try {
-            int x = Integer.parseInt(parts[0].trim());
-            int y = Integer.parseInt(parts[1].trim());
+            int x = Integer.parseInt(value.substring(0, comma).trim());
+            int y = Integer.parseInt(value.substring(comma + 1).trim());
             return x >= 0 && y >= 0 ? new int[]{x, y} : null;
         } catch (NumberFormatException e) {
             return null;

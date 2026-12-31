@@ -40,11 +40,14 @@ public final class RuleStore {
     }
 
     /** 规则和各自的一次性标记同批提交。已删除的默认规则不能随下次启动恢复。 */
-    static void ensureDefaults(Context c) {
+    static synchronized void ensureDefaults(Context c) {
+        if (c == null) return;
         boolean image, special;
         try {
-            image = !Prefs.bool(c, Prefs.K_DEFAULT_IMG_RULE, false);
-            special = !Prefs.bool(c, Prefs.K_DEFAULT_SPECIAL_RULE, false);
+            // 读改写不能使用宽容的 Prefs 默认值，否则错型标记会恢复用户删掉的规则。
+            SharedPreferences saved = Prefs.sp(c);
+            image = !saved.getBoolean(Prefs.K_DEFAULT_IMG_RULE, false);
+            special = !saved.getBoolean(Prefs.K_DEFAULT_SPECIAL_RULE, false);
         } catch (ClassCastException badMarker) {
             return;
         }
@@ -79,8 +82,9 @@ public final class RuleStore {
     /** 当前启用「专属增强」的包名集合；只对白名单内的应用放宽规则。 */
     public static Set<String> specialPkgs(List<Rule> rules) {
         Set<String> out = new HashSet<>();
+        if (rules == null) return out;
         for (Rule r : rules) {
-            if (r.type == Rule.TYPE_SPECIAL_PKG && Rule.validScope(r.type, r.pkg)) {
+            if (r != null && r.type == Rule.TYPE_SPECIAL_PKG && RuleInput.validStored(r)) {
                 out.add(r.pkg);
             }
         }
@@ -98,8 +102,8 @@ public final class RuleStore {
 
     private static List<Rule> read(Context c) {
         try {
-            String raw = Prefs.str(c, Prefs.K_RULES, "[]");
-            if (raw == null || raw.isEmpty() || raw.length() > MAX_JSON) return null;
+            String raw = Prefs.sp(c).getString(Prefs.K_RULES, "[]");
+            if (!validEncoding(raw)) return null;
             List<Rule> rules = new ArrayList<>();
             Set<Long> ids = new HashSet<>();
             try (JsonReader in = new JsonReader(new StringReader(raw))) {
@@ -118,6 +122,34 @@ public final class RuleStore {
         }
     }
 
+    // 部分平台 JsonReader 会把未知反斜杠转义直接解成普通字符，改变正则含义。
+    // 提前限制单个字符串的解码长度，避免为损坏字段分配整个 JSON 大小的缓冲。
+    static boolean validEncoding(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_JSON) return false;
+        boolean quoted = false;
+        int length = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '"') {
+                quoted = !quoted;
+                length = 0;
+            } else if (quoted) {
+                if (ch < 0x20 || ++length > 4096) return false;
+                if (ch != '\\') continue;
+                if (++i == raw.length()) return false;
+                char escaped = raw.charAt(i);
+                if (escaped == 'u') {
+                    for (int j = 0; j < 4; j++) {
+                        if (++i == raw.length() || "0123456789abcdefABCDEF".indexOf(raw.charAt(i)) < 0) {
+                            return false;
+                        }
+                    }
+                } else if ("\"\\/bfnrt".indexOf(escaped) < 0) return false;
+            }
+        }
+        return !quoted;
+    }
+
     private static Rule readRule(JsonReader in) throws IOException {
         in.beginObject();
         Set<String> keys = new HashSet<>();
@@ -133,10 +165,15 @@ public final class RuleStore {
                 else value = in.nextString();
             } else {
                 if (in.peek() != JsonToken.NUMBER) return null;
+                String number = in.nextString();
+                int first = number.startsWith("-") ? 1 : 0;
+                if (number.length() > 20 || number.length() > first + 1 && number.charAt(first) == '0') {
+                    return null;
+                }
                 switch (key) {
-                    case "id": id = Long.parseLong(in.nextString()); break;
-                    case "type": type = Integer.parseInt(in.nextString()); break;
-                    case "delay": delay = Long.parseLong(in.nextString()); break;
+                    case "id": id = Long.parseLong(number); break;
+                    case "type": type = Integer.parseInt(number); break;
+                    case "delay": delay = Long.parseLong(number); break;
                     default: return null;
                 }
             }
@@ -153,9 +190,10 @@ public final class RuleStore {
         return list;
     }
 
-    public static boolean add(Context c, Rule r) {
+    public static synchronized boolean add(Context c, Rule r) {
+        if (r == null) return false;
         List<Rule> list = read(c);
-        if (list == null) return false;
+        if (list == null || list.size() >= MAX_RULES) return false;
         long id = System.currentTimeMillis();
         Set<Long> used = new HashSet<>();
         for (Rule existing : list) used.add(existing.id);
@@ -167,7 +205,7 @@ public final class RuleStore {
         return true;
     }
 
-    public static boolean remove(Context c, long id) {
+    public static synchronized boolean remove(Context c, long id) {
         List<Rule> list = read(c);
         if (list == null) return false;
         for (int i = list.size() - 1; i >= 0; i--) {
@@ -181,7 +219,7 @@ public final class RuleStore {
         return true;
     }
 
-    public static void clear(Context c) {
+    public static synchronized void clear(Context c) {
         // 坏数据会阻止首次初始化。用户确认清空后也不能在下次启动重新添加默认坐标。
         Prefs.sp(c).edit().putString(Prefs.K_RULES, "[]")
                 .putBoolean(Prefs.K_DEFAULT_IMG_RULE, true)

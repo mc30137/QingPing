@@ -57,7 +57,55 @@ final class RuleStoreTest extends ContextWrapper {
     static int run() {
         RuleStoreTest test = new RuleStoreTest();
         test.defaults();
+        test.corruption();
         return test.checks;
+    }
+
+    private void rejected(Object bad) {
+        saved.clear();
+        saved.put(Prefs.K_RULES, bad);
+        int before = writes;
+        RuleStore.ensureDefaults(this);
+        check(RuleStore.custom(this).isEmpty()
+                && !RuleStore.add(this, new Rule("*", Rule.TYPE_ID, "skip", 0, false))
+                && !RuleStore.remove(this, 7) && before == writes
+                && saved.get(Prefs.K_RULES) == bad, "损坏批次不得部分启用或重写 " + checks);
+    }
+
+    private void corruption() {
+        String row = "{\"id\":7,\"pkg\":\"reader.app\",\"type\":1,\"value\":\"skip\"}";
+        String pair = "[" + row + "," + row.replace(":7", ":8") + "]";
+        for (int i = 0; i < pair.length(); i++) rejected(pair.substring(0, i));
+        for (String bad : new String[]{
+                row.replace("\"id\":7,", ""), row.replace("7", "7,\"id\":8"),
+                row.replace("7", "7,\"\\u0069d\":8"), row.replace("7", "9223372036854775808"),
+                row.replace("7", "-9223372036854775809"), row.replace("7", "1e2"),
+                row.replace("7", "\"7\""), row.replace("7", "null"),
+                row.replace("\"reader.app\"", "null"), row.replace("\"skip\"", "null"),
+                row.replace("skip", " "), row.replace("skip", "\\q"), row.replace("skip", "\\uD800"),
+                row.replace("skip", "\\u+041"), row.replace("skip", "\\u12xz"),
+                row.replace("skip", new String(new char[4097]).replace('\0', 's')),
+                row.replace("skip", "ok\",\"extra\":1,\"x\":\"bad")}) {
+            rejected("[" + row.replace(":7", ":8") + "," + bad + "]");
+        }
+        rejected(42);
+        rejected(false);
+        StringBuilder batch = new StringBuilder("[");
+        for (int i = 0; i < 1024; i++) {
+            if (i != 0) batch.append(',');
+            batch.append(row.replace(":7", ":" + i));
+        }
+        saved.clear();
+        saved.put(Prefs.K_RULES, batch.toString() + "]");
+        int before = writes;
+        check(RuleStore.custom(this).size() == 1024 && !RuleStore.add(this, null)
+                && !RuleStore.add(this, new Rule("*", 1, "skip", 0, false))
+                && writes == before, "最大条数只读不追加");
+        rejected(batch.append(',').append(row.replace(":7", ":1024")).append(']').toString());
+        RuleStore.clear(this);
+        check(RuleStore.add(this, new Rule("reader.app", 0, "^Skip\\s*\\d$", 0, false))
+                && RuleStore.custom(this).get(0).pattern().matcher("Skip 3").matches(),
+                "显式清除后可保存带 JSON 转义的正则");
     }
 
     private void defaults() {

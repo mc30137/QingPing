@@ -70,6 +70,32 @@ public final class StormTest {
         }
     }
 
+    private static void displayChurn() {
+        Phone p = new Phone();
+        p.show(C, "Reader", 7);
+        for (int i = 0; i < 256; i++) {
+            p.root(B, "Video", 8);
+            p.window.display = i % 4;
+            if (p.window.display == 0) {
+                // 主屏画中画窗口可见，但焦点仍属于阅读器。
+                p.window.focused = false;
+                p.window.active = false;
+                AccessibilityWindowInfo reader = new AccessibilityWindowInfo();
+                reader.id = 7;
+                p.list = List.of(reader, p.window);
+            }
+            p.event(TYPE_WINDOW_STATE_CHANGED, B, "Video", 8, null);
+            p.event(TYPE_WINDOWS_CHANGED, B, "Video", 8, null);
+            p.tasks.advance(5);
+            check(C.equals(p.tracker.currentPkg()) && p.backs == 0 && p.gestures.isEmpty()
+                    && p.scanner.session() == null, "副屏或无焦点画中画 " + i);
+        }
+        p.show(B, "com.android.wm.shell.pip.phone.PipMenuActivity", 8);
+        check(C.equals(p.tracker.currentPkg()) && p.backs == 0, "画中画操作菜单不触发返回");
+        p.show("reader.next", "Reader", 8);
+        check("reader.next".equals(p.tracker.currentPkg()), "重新获得主屏焦点可复用窗口号");
+    }
+
     private static void staleOwnership() {
         for (int mode = 0; mode < 5; mode++) {
             Phone p = new Phone();
@@ -412,6 +438,7 @@ public final class StormTest {
 
     public static void run() throws Exception {
         splitMatrix();
+        displayChurn();
         staleOwnership();
         staleSamePackage();
         staleLauncher();

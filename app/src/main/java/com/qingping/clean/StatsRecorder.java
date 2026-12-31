@@ -39,14 +39,18 @@ final class StatsRecorder {
             Toast.makeText(app, R.string.stats_export_busy, Toast.LENGTH_SHORT).show();
             return;
         }
-        IO.execute(() -> {
-            try {
-                List<StatsDb.Event> events = StatsDb.get(app).allEvents();
-                EXPORT.execute(() -> writeCsv(app, events));
-            } catch (RuntimeException e) {
-                exportDone(app, app.getString(R.string.stats_export_failed, e.getMessage()));
-            }
-        });
+        try {
+            IO.execute(() -> {
+                try {
+                    List<StatsDb.Event> events = StatsDb.get(app).allEvents();
+                    EXPORT.execute(() -> writeCsv(app, events));
+                } catch (RuntimeException e) {
+                    exportDone(app, app.getString(R.string.stats_export_failed, e.getMessage()));
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            exportDone(app, app.getString(R.string.stats_export_failed, rejected.getMessage()));
+        }
     }
 
     private static void writeCsv(Context app, List<StatsDb.Event> events) {
@@ -69,8 +73,9 @@ final class StatsRecorder {
     }
 
     static void record(Context context, String pkg, int type, String how, ShotFiles.Request shot) {
-        Context app = context.getApplicationContext();
         long at = System.currentTimeMillis();
+        if (!StatsDb.validEvent(pkg, type, at) || !StatsDb.validField(how)) return;
+        Context app = context.getApplicationContext();
         ZoneId zone = ZoneId.systemDefault();
         IO.execute(() -> {
             String path = shot == null ? null : ShotCapture.pathOf(app, shot);

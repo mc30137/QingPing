@@ -20,6 +20,7 @@ public final class ServiceBindingTest {
     }
 
     public static void main(String[] args) throws Exception {
+        churn();
         ServiceBinding<Object> binding = new ServiceBinding<>();
         List<Boolean> states = new ArrayList<>();
         Object old = new Object(), fresh = new Object();
@@ -42,6 +43,37 @@ public final class ServiceBindingTest {
         check(states.size() == 4 && states.get(3), "重新进入时立即获取最新状态");
         System.out.println("ServiceBindingTest passed: " + checks);
         runServiceTests();
+    }
+
+    private static void churn() {
+        ServiceBinding<Object> binding = new ServiceBinding<>();
+        List<Object> seen = new ArrayList<>();
+        Runnable page = () -> seen.add(binding.current());
+        binding.observe(null);
+        binding.observe(page);
+        binding.observe(page);
+        binding.disconnect(null);
+        check(seen.size() == 1 && seen.get(0) == null, "空连接和重复订阅不广播");
+        Object previous = null;
+        for (int i = 0; i < 256; i++) {
+            Object next = new Object();
+            binding.connect(next);
+            binding.connect(null);
+            binding.disconnect(previous);
+            check(binding.current() == next && seen.size() == 2, "过期解绑不影响替换 " + i);
+            previous = next;
+        }
+        binding.disconnect(previous);
+        binding.remove(page);
+        int[] calls = {0};
+        for (int i = 0; i < 3; i++) {
+            binding.observe(() -> {
+                calls[0]++;
+                if (binding.current() != null) binding.disconnect(binding.current());
+            });
+        }
+        binding.connect(new Object());
+        check(calls[0] == 7 && binding.current() == null, "重入断开终止旧广播");
     }
 
     // test_behavior.py 的固定清单只编译纯 JVM 类。另开临时类目录补齐 Android 接口，
@@ -88,12 +120,25 @@ public final class ServiceBindingTest {
                 public interface OnSharedPreferenceChangeListener {
                     void onSharedPreferenceChanged(SharedPreferences p, String k);
                 }
-                public boolean getBoolean(String k, boolean d) { return d; }
+                public final java.util.Map<String,Object> values = new java.util.HashMap<>();
+                public boolean getBoolean(String k, boolean d) { return (Boolean) values.getOrDefault(k,d); }
+                public int getInt(String k, int d) { return (Integer) values.getOrDefault(k,d); }
+                public String getString(String k, String d) { return (String) values.getOrDefault(k,d); }
+                public static class Editor {
+                    public Editor putBoolean(String k, boolean v) { return this; }
+                    public Editor putString(String k, String v) { return this; }
+                    public Editor putInt(String k, int v) { return this; }
+                    public void apply() { throw new AssertionError("意外写入"); }
+                }
+                public Editor edit() { return new Editor(); }
                 public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
                 public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
             }
             package android.content;
             public class Context {
+                public static final int MODE_PRIVATE = 0;
+                private final SharedPreferences prefs = new SharedPreferences();
+                public SharedPreferences getSharedPreferences(String name, int mode) { return prefs; }
                 public static final int RECEIVER_NOT_EXPORTED = 4;
                 public BroadcastReceiver receiver;
                 public void registerReceiver(BroadcastReceiver r, IntentFilter f, int... flags) { receiver = r; }
@@ -193,6 +238,7 @@ public final class ServiceBindingTest {
         Path out = Files.createTempDirectory("qingping-events");
         try {
             List<String> args = new ArrayList<>(List.of("-encoding", "UTF-8", "-d", out.toString(),
+                    "app/src/main/java/com/qingping/clean/Prefs.java",
                     "app/src/main/java/com/qingping/clean/ClearScreenService.java",
                     "app/src/main/java/com/qingping/clean/ScreenReceiver.java",
                     "tools/ServiceEventTest.java", "tools/StormTest.java"));

@@ -741,7 +741,23 @@ public final class ServiceEventTest {
         }
     }
 
+    private static void corruptPrefs() {
+        android.content.Context context = new android.content.Context();
+        SharedPreferences prefs = Prefs.sp(context);
+        for (Object value : List.of("false", 0, false, Long.MAX_VALUE, Set.of("x"))) {
+            prefs.values.put("key", value);
+            check(Prefs.bool(context, "key", true) == !(value instanceof Boolean)
+                    && !Prefs.bool(context, "key", false)
+                    && Prefs.intValue(context, "key", -1) == (value instanceof Integer ? 0 : -1)
+                    && Prefs.str(context, "key", "fallback").equals(value instanceof String ? value : "fallback")
+                    && prefs.values.get("key") == value, "错型回退且保留原值 " + value);
+        }
+        check(Prefs.bool(null, "key", true) && Prefs.intValue(context, null, 42) == 42
+                && Prefs.str(null, null, null) == null, "空上下文及键返回默认值");
+    }
+
     public static void run() {
+        corruptPrefs();
         splitTap();
         backgroundSource();
         splitBack();
@@ -779,13 +795,6 @@ class StatsRecorder {
         if (type == StatsDb.TYPE_JUMP) phone.jumps++;
         else phone.skips++;
     }
-}
-class Prefs {
-    static final String K_JUMP="jump", K_SKIP="skip", K_SHAKE="shake", K_STRICT="strict",
-            K_RULES="rules", K_HINT="hint", K_TEST_MODE="test";
-    static final SharedPreferences prefs = new SharedPreferences();
-    static SharedPreferences sp(Object c) { return prefs; }
-    static boolean bool(Object c, String key, boolean defaultValue) { return defaultValue; }
 }
 class RuleStore {
     static void ensureDefaults(Object c) {}
