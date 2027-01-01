@@ -527,6 +527,19 @@ public final class ScannerTest {
                 "合法最大延迟保留");
         check(!RuleMatcher.matches(RULES, APP, 0, "Skip", "", "btn_skip_password")
                 && !CampusAdPolicy.isCloseId("ad_close_login"), "敏感 ID 优先");
+        for (String id : new String[]{"design_intro_skip", "DesignIntroSkip", "dialog_info_skip",
+                "catalog_index_skip", "resign_intro_skip", "designing_skip", "author_skip"}) {
+            check(!RuleMatcher.unsafeId(id)
+                    && RuleMatcher.matches(RULES, APP, 0, "Skip", "", APP + ":id/" + id),
+                    "普通资源 ID 不应误拦 " + id);
+        }
+        for (String id : new String[]{"sign_in_skip", "btn_sign_in", "btnSignIn", "SSOSignIn",
+                "SIGN_IN_SKIP", "signin_skip", "ad_close_login", "btnLogin", "userlogin_skip",
+                "alipay_skip", "wxpay_skip", "oauth_skip", "authorize_skip", "btn_skip_password"}) {
+            check(RuleMatcher.unsafeId(id)
+                    && !RuleMatcher.matches(RULES, APP, 0, "Skip", "", APP + ":id/" + id),
+                    "敏感资源 ID 必须拦截 " + id);
+        }
         AccessibilityNodeInfo root = new AccessibilityNodeInfo();
         AccessibilityNodeInfo payment = button();
         payment.text = "关闭支付";

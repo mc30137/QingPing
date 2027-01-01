@@ -16,7 +16,8 @@ final class RuleMatcher {
     private static final Pattern STRONG = Pattern.compile(SKIP_REGEX, Pattern.CASE_INSENSITIVE);
     private static final Pattern SENSITIVE = Pattern.compile(
             "密\\s*码|支\\s*付|付款|收银|登\\s*[录陆]|授权|验证|确认|确定|password|passcode|pay|cashier|"
-                    + "log[\\s_-]*in|sign[\\s_-]*in|confirm|auth(?!or)|authori[sz]|verify|credential",
+                    + "(?:log|sign)in(?![a-z])|(?<![a-z])(?:log|sign)[\\s_-]+in(?![a-z])|"
+                    + "confirm|auth(?!or)|authori[sz]|verify|credential",
             Pattern.CASE_INSENSITIVE);
 
     // 先限制长度再取不可变快照。损坏的 CharSequence 不能靠另一个字段或 ID 放行。
@@ -44,7 +45,7 @@ final class RuleMatcher {
     }
 
     static boolean unsafeId(String part) {
-        return part != null && part.length() <= 4096 && SENSITIVE.matcher(part).find();
+        return part != null && part.length() <= 4096 && SENSITIVE.matcher(idTokens(part)).find();
     }
 
     // 同一份读数用于判定、生成复查条件和计算校园点击位置。
@@ -84,7 +85,20 @@ final class RuleMatcher {
         }
     }
 
+    private static final Pattern ACRONYM = Pattern.compile("([A-Z]+)([A-Z][a-z])");
     private static final Pattern CAMEL = Pattern.compile("([a-z0-9])([A-Z])");
+
+    static String idTokens(String part) {
+        if (part == null || part.length() > 4096) return "";
+        for (int i = 0; i < part.length(); i++) {
+            if (Character.isUpperCase(part.charAt(i))) {
+                part = ACRONYM.matcher(part).replaceAll("$1_$2");
+                part = CAMEL.matcher(part).replaceAll("$1_$2").toLowerCase(Locale.ROOT);
+                break;
+            }
+        }
+        return "_" + part + "_";
+    }
 
     static String words(String part) {
         if (part == null || part.length() > 4096) return "";

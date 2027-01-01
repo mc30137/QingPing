@@ -1,5 +1,13 @@
 # 清屏当前交接
 
+## 2027-01-01 · 敏感资源 ID 边界精确化（独立分支）
+
+- `fix/sensitive-id-boundary-20270101` 基于 W7 `64008d7`。未合并 `main`、未发版、未改动主工作区未提交文档。
+- 修复 `RuleMatcher.java`：`SENSITIVE` 中 `log_in`/`sign_in` 增加 ASCII 字母边界，并新增 `ACRONYM` 友好的 `idTokens()` 供 `unsafeId()` 使用；避免误拦 `design_intro_skip`、`DesignIntroSkip` 等普通资源 ID，同时保持 `sign_in_skip`、`btnSignIn`、`SSOSignIn`、`ad_close_login`、`alipay_skip`、`oauth_skip`、`btn_skip_password` 等敏感保护不降级。
+- `tools/ScannerTest.java` 新增 7 个普通放行正例 + 14 个敏感拦截反例。
+- 离线验证通过：`verify_project.py` **176/176**（Python 3.8.2 与 3.13.18 均通过）；`test_behavior.py` 全量通过（含 `ScannerTest` 2,391 项）；`test_storage.py --compile-only` 通过（32 MiB 主机万行 CSV / 2,000 条规则）；`gradlew.bat assembleDebug --no-daemon --console=plain` **BUILD SUCCESSFUL**（20s）。
+- **未验证项**：未进行真机覆盖安装与手机端中性页测试（本次无设备连接）。
+
 ## 2026-12-29 · W3-5 / T9 独立分支
 
 - `feat/w3-t9-adversarial-matrix-20261229` 基于 `main@ec0f911`。v1.21（22）、SQLite v3、权限不变。此前 12/28 独立审查修复已在本基线。
